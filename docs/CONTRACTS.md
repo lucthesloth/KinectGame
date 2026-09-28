@@ -1,0 +1,525 @@
+# Code contracts
+
+Every signature here is binding. Agents working in parallel code against this
+file, not against each other's source. Change a signature only by changing this
+file first and saying so in your report.
+
+Engine: Godot 4.7, GDScript. Typed signals and `class_name` throughout.
+
+## Layer rule
+
+```
+bridge process -> input/adapters -> InputManager -> AccessibilityManager
+    -> input/gestures -> minigames/energy_slice -> GameManager
+    -> ui + AudioManager
+```
+
+An arrow is the only permitted direction of dependency. Concretely:
+
+- Nothing outside `input/adapters/` may mention UDP, JSON, `kinect_v1`, or `kinect_v2`.
+- Nothing in `minigames/` or `ui/` may read raw joints. They consume normalized
+  values and signals.
+- No script may use `get_node("../../..")`. Wire with `@export`, groups, or signals.
+
+## input/models/generic_joint.gd
+
+```gdscript
+class_name GenericJoint
+enum Id { HEAD, TORSO, HIP_CENTER, SHOULDER_LEFT, SHOULDER_RIGHT,
+          ELBOW_LEFT, ELBOW_RIGHT, WRIST_LEFT, WRIST_RIGHT,
+          HAND_LEFT, HAND_RIGHT }
+enum Tracking { NOT_TRACKED = 0, INFERRED = 1, TRACKED = 2 }
+
+static func id_from_wire(key: String) -> int      # "hand_left" -> Id.HAND_LEFT, -1 unknown
+static func wire_from_id(id: int) -> String
+```
+
+## input/models/joint_data.gd
+
+```gdscript
+class_name JointData
+var position: Vector3          # metres, sensor space
+var tracking: int              # GenericJoint.Tracking
+func is_usable() -> bool       # tracking >= INFERRED
+```
+
+## input/models/player_input_state.gd
+
+The single value object every adapter produces and every consumer reads.
+
+```gdscript
+class_name PlayerInputState
+var player_tracked: bool
+var joints: Dictionary            # int (GenericJoint.Id) -> JointData
+var source_id: StringName         # &"kinect_v1" | &"kinect_v2" | &"mouse_keyboard"
+var body_id: int
+var timestamp_ms: int
+
+func get_joint(id: int) -> JointData          # null when absent
+func has_joint(id: int) -> bool
+func shoulder_center() -> Vector3             # midpoint; falls back to torso, then origin
+func best_hand(preferred: int, auto: bool) -> JointData   # falls back to the other hand
+func duplicate_state() -> PlayerInputState
+```
+
+`PlayerInputState` carries raw metres only. Normalization is AccessibilityManager's
+job, never an adapter's.
+
+## input/adapters/input_adapter.gd
+
+```gdscript
+class_name InputAdapter extends RefCounted
+
+signal device_announced(info: Dictionary)   # the hello payload
+signal device_lost()
+
+func initialize() -> bool
+func shutdown() -> void
+func is_available() -> bool
+func poll(delta: float) -> void             # called once per frame by InputManager
+func get_player_state() -> PlayerInputState
+func get_priority() -> int                  # kinect 100, mouse_keyboard 0
+func get_source_id() -> StringName
+func get_device_info() -> Dictionary        # {} until a hello arrives
+```
+
+Implementations: `kinect_bridge_adapter.gd` (shared UDP client, parameterized by
+expected `dev`), `kinect_v1_adapter.gd`, `kinect_v2_adapter.gd`,
+`mouse_keyboard_adapter.gd`.
+
+The v1 and v2 adapters subclass the shared bridge adapter and differ only in the
+device compensation they declare:
+
+```gdscript
+func get_smoothing_default() -> float     # v1 0.35 (noisier), v2 0.20
+func get_min_player_distance() -> float   # v1 0.8, v2 0.5
+func get_expected_dev() -> StringName
+```
+
+That is the whole of the v1/v2 difference on the game side. Joint counts, SDK
+calls, FOV, and depth resolution are absorbed by the bridge and the protocol.
+
+## autoload/input_manager.gd  (autoload name `InputManager`)
+
+```gdscript
+signal player_detected()
+signal player_lost()
+signal adapter_changed(source_id: StringName)
+signal swipe_left()
+signal swipe_right()
+signal dwell_started(target_id: StringName)
+signal dwell_progress_changed(target_id: StringName, progress: float)
+signal dwell_completed(target_id: StringName)
+signal dwell_cancelled(target_id: StringName)
+signal lean_changed(direction: int)        # -1 left, 0 centre, +1 right
+
+func is_player_tracked() -> bool
+func get_player_state() -> PlayerInputState
+func get_hand_position() -> Vector3              # raw metres
+func get_normalized_hand_position() -> Vector2   # 0..1, calibrated, smoothed
+func get_normalized_hands() -> Dictionary         # left/right -> calibrated 0..1; mouse exposes one
+func get_torso_position() -> Vector3
+func get_active_source() -> StringName
+func get_device_info() -> Dictionary
+func set_cursor_owner(target_id: StringName) -> void
+```
+
+InputManager owns adapter selection and arbitration: it polls every registered
+adapter, and the available adapter with the highest `get_priority()` wins. The
+mouse/keyboard adapter is always registered and always available, so the game
+runs with no sensor attached. A sensor appearing mid-session takes over; a sensor
+disappearing hands control straight back to mouse/keyboard.
+
+## autoload/accessibility_manager.gd  (`AccessibilityManager`)
+
+```gdscript
+signal profile_changed(profile: AccessibilityProfile)
+signal calibration_completed(profile: AccessibilityProfile)
+
+func get_profile() -> AccessibilityProfile
+func normalize_hand(state: PlayerInputState) -> Vector2   # clamped 0..1
+func normalize_joint(state: PlayerInputState, id: int) -> Vector2  # -1,-1 if absent
+func get_dwell_duration() -> float
+func get_swipe_threshold() -> float      # normalized units, not metres
+func get_swipe_max_duration() -> float
+func get_movement_sensitivity() -> float
+func get_smoothing() -> float
+func get_dead_zone() -> float
+func is_reduced_motion() -> bool
+func is_seated_mode() -> bool
+func begin_calibration(axis: int) -> void            # 0 horizontal, 1 vertical
+func record_calibration_extreme(axis: int, edge: int) -> void   # edge -1 min, +1 max
+func finish_calibration() -> void
+func apply_device_defaults(info: Dictionary) -> void  # called on adapter_changed
+```
+
+Normalization is body-relative, never sensor-absolute:
+
+```gdscript
+var rel := hand.position - state.shoulder_center()
+var nx := inverse_lerp(profile.left_limit, profile.right_limit, rel.x)
+var ny := inverse_lerp(profile.down_limit, profile.up_limit, rel.y)
+return Vector2(clampf(nx, 0.0, 1.0), clampf(ny, 0.0, 1.0))
+```
+
+Because the limits come from the player's own demonstrated range, a 10 cm reach
+and an 80 cm reach both map to the full 0..1 span, and the result is identical on
+v1 and v2. Calibration must also enforce a minimum span (about 6 cm) so a player
+who barely moves during calibration does not end up with a hair-trigger cursor.
+
+## data/accessibility_profile.gd
+
+```gdscript
+class_name AccessibilityProfile extends Resource
+@export var preferred_hand: int = GenericJoint.Id.HAND_RIGHT
+@export var auto_hand: bool = true          # use whichever hand is better tracked
+@export var left_limit: float = -0.35       # metres, relative to shoulder centre
+@export var right_limit: float = 0.35
+@export var down_limit: float = -0.30
+@export var up_limit: float = 0.25
+@export var movement_sensitivity: float = 1.0
+@export var dwell_duration: float = 1.4     # seconds
+@export var input_smoothing: float = 0.25   # 0 none .. 0.9 heavy
+@export var swipe_threshold: float = 0.32   # normalized units; shorter setting available
+@export var swipe_max_duration: float = 1.2
+@export var dead_zone: float = 0.02
+@export var seated_mode: bool = true
+@export var reduced_motion: bool = false
+@export var voice_instructions: bool = true
+@export var timers_enabled: bool = false
+```
+
+## input/gestures
+
+Plain `Node`s. Each reads its thresholds from AccessibilityManager on `_ready()`
+and again on `profile_changed`. None of them know what a minigame is.
+
+```gdscript
+class_name SwipeDetector extends Node
+signal swiped(direction: int)                  # -1 left, +1 right
+@export var cooldown: float = 0.6
+func feed(normalized: Vector2, delta: float) -> void
+```
+
+```gdscript
+class_name DwellDetector extends Node
+signal dwell_started()
+signal dwell_progress_changed(progress: float)
+signal dwell_completed()
+signal dwell_cancelled()
+@export var cancel_tolerance: float = 0.12     # normalized units of drift allowed
+func feed(inside: bool, normalized: Vector2, delta: float) -> void
+func reset() -> void
+var progress: float
+```
+
+```gdscript
+class_name MovementDetector extends Node
+signal moved(normalized_delta: Vector2)
+func feed(normalized: Vector2, delta: float) -> void
+var horizontal_direction: int
+var vertical_direction: int
+var normalized_delta: Vector2
+```
+
+```gdscript
+class_name LeanDetector extends Node
+signal lean_changed(direction: int)
+func feed(state: PlayerInputState, delta: float) -> void
+```
+
+Swipe uses normalized, calibrated, body-relative displacement, so a small gesture
+from a seated player with limited reach clears the same threshold as a large one.
+Swipe never scales its effect by speed or distance: one detected swipe is one
+discrete event, and the receiver decides how far the object moves.
+
+Dwell tolerates drift up to `cancel_tolerance` without cancelling, and drops
+progress gradually rather than snapping to zero when the cursor slips out, so a
+tremor does not undo a second of held effort.
+
+## minigames/energy_slice
+
+Three scripts. The scene script owns spawning, hand sampling, drawing and the
+overlay. The rules and visuals scripts have no scene dependencies.
+
+```gdscript
+class_name EnergySliceRules extends RefCounted
+const MAX_LIVES := 3
+const RECOVERY_CUTS := 12
+const COMBO_WINDOW := 1.4                 # seconds between cuts that keep a combo
+var score: int
+var lives: int
+var combo: int
+var recovery_progress: int
+var last_cut_time: float
+
+static func is_fossil(kind: StringName) -> bool         # oil, gas, coal
+func cut(kind: StringName, elapsed: float) -> Dictionary
+    # {"points": int, "life_gained": bool, "mistake": bool}
+func miss_fossil() -> void
+static func segment_hits_circle(start: Vector2, end: Vector2,
+        centre: Vector2, radius: float) -> bool
+```
+
+A renewable cut costs a life and resets combo and recovery. A fossil cut scores
+`10 * mini(combo, 5)`. Below `MAX_LIVES`, `RECOVERY_CUTS` fossil cuts restore a
+life. A missed fossil costs a life and resets the combo only.
+
+```gdscript
+# energy_slice_visuals.gd, preloaded as Visuals
+const MODELS: Dictionary                  # kind -> PackedScene (Kenney GLB)
+static func create_target(kind: StringName) -> Node3D
+static func create_fragment(kind: StringName, side: int) -> Node3D   # side -1 or +1
+```
+
+`energy_slice.gd` extends `Control` and is the root script of
+`scenes/minigames/energy_slice.tscn`. It exposes no API to other scripts. It
+calls out to:
+
+- `InputManager.get_normalized_hands()` and `get_normalized_hand_position()`
+  every frame, and `is_player_tracked()` to freeze play when tracking drops.
+- `GameManager.start_round()` when a round starts and
+  `GameManager.finish_round(score)` at game over.
+- `SceneManager.open_settings()` from the overlay's Settings button.
+- `AudioManager.play_sfx` with `confirm`, `lights_off` and `minigame_success`.
+- `LocalizationManager.text` with keys under `ui.energy_slice.*`.
+
+Targets are hit in screen space. The hand path between two frames is a 2D
+segment, and a target is a pixel circle around its projected position. A
+target's difficulty therefore depends on its size on the display, never on its
+depth in the 3D scene.
+
+## autoload/game_manager.gd  (`GameManager`)
+
+Round bookkeeping for the current process. Nothing is saved to disk.
+
+```gdscript
+signal round_started()
+signal round_finished(score: int)
+
+func start_round() -> void
+func finish_round(score: int) -> void    # negative scores clamp to 0
+func is_running() -> bool
+func get_rounds_played() -> int
+func get_last_score() -> int
+func get_best_score() -> int
+```
+
+Five more methods (`get_current_minigame`, `get_completed`,
+`get_session_script`, `get_city_energy`, `get_stars`) exist only so
+`ui/debug_overlay.gd` keeps compiling. They return neutral values. Remove them
+once the overlay reads round stats instead.
+
+GameManager holds no Kinect code, no tween, no UI node, and no game mechanic.
+
+## autoload/audio_manager.gd  (`AudioManager`)
+
+```gdscript
+func play_instruction(id: StringName) -> void    # queues, never overlaps narration
+func play_sfx(id: StringName) -> void
+func play_music(id: StringName) -> void
+func stop_music() -> void
+func stop_instruction() -> void
+func set_narration_enabled(v: bool) -> void
+func is_narration_enabled() -> bool
+func is_speaking() -> bool
+func queued_narration_count() -> int
+static func select_voice(voices: Array, language: String) -> String
+```
+
+Callers pass semantic ids only. A missing id logs once and is otherwise silent,
+so absent audio never blocks play. The shipped sound effect ids are `confirm`,
+`lights_off` and `minigame_success`.
+
+## data/narration_texts.gd  (`NarrationTexts`)
+
+The map from narration id to localization key. The only narrated lines are the
+four calibration prompts: `calibrate_left`, `calibrate_right`, `calibrate_up`
+and `calibrate_down`.
+
+```gdscript
+class_name NarrationTexts extends RefCounted
+const KEYS: Dictionary                              # narration id -> localization key
+static func key_for(id: StringName) -> String       # "" when the id is unknown
+static func line_for(id: StringName) -> Dictionary  # {"text", "locale"}, {} when unwritten
+static func text_for(id: StringName) -> String      # "" when the id has no words
+```
+
+`line_for` is what the narration queue consumes. `locale` is the code whose
+table served the words, and it picks the TTS voice. The words live in
+`locales/*.json`. This table maps ids to keys and holds no sentences, so the
+spoken words and the words on screen are the same by construction.
+`tests/test_audio.gd` fails if an id used in code or scenes is missing from the
+map, if a map entry is used nowhere, or if a mapped key stops following the
+`calibration.<edge>.prompt` convention. `tests/test_localization.gd` guards the
+words.
+
+## autoload/localization_manager.gd  (`LocalizationManager`)
+
+Player-facing words, one JSON file per language under `locales/`.
+
+```gdscript
+signal locale_changed(code: String)
+
+func text(key: String) -> String                  # the words, or the key itself
+func lookup(key: String) -> Dictionary            # {"text": String, "locale": String}
+func has(key: String) -> bool
+func set_locale(code: String) -> void             # persists via SaveManager
+func get_locale() -> String
+func get_available_locales() -> PackedStringArray
+static func flatten(data: Dictionary, prefix: String = "") -> Dictionary
+```
+
+Key naming. Keys are named after what the words are, never after the language,
+and flattened from nested JSON to dot keys at load. Two domains exist:
+
+- `ui.*` for labels, hints and settings (`ui.energy_slice.*`,
+  `ui.accessibility.tiles.<tile_id>`, `ui.count` for any "%d of %d").
+- `calibration.<edge>.prompt | hint` plus the calibration screen's own labels
+  (`calibration.skip`, `calibration.got_it` and so on).
+
+Fallback rule. Resolution is active locale, then `en`, then the key itself. A
+key missing from the active locale resolves to the English value, so a
+half-finished translation still shows real words. A key with no words in any
+locale is logged once per process and resolves to the key string. `lookup`
+reports which locale served the answer (`locale == ""` exactly when the key
+itself came back), and narration uses that to pick a voice.
+
+Locale selection. At boot the value saved through SaveManager wins, matched by
+exact code. Otherwise the game uses `pt-br`, or the first shipped locale if
+`pt-br` is missing. Boot never writes. `set_locale` refuses unknown codes with a
+warning, saves the choice through `SaveManager.save_locale`, and emits
+`locale_changed`. The settings panel's language tile is the production path to
+`set_locale`. Nothing hardcodes a locale code except `en` (fallback) and
+`pt-br` (default).
+
+Godot's own `Object.tr()` and the CSV translation server are unused.
+
+## Narration resolution and the TTS fallback
+
+`play_instruction` resolves each queued id in three steps, and the queue never
+stalls at any of them.
+
+1. A recording wins. A file at `assets/audio/narration/<id>.ogg` (or `.wav`,
+   `.mp3`) plays on the narration player. Dropping a recording in later
+   replaces the TTS for that id with no code change.
+2. With no file, the words for the id's key go to `DisplayServer.tts_speak`,
+   slightly slowed, on the system voice that matches the locale that served the
+   words. Preference order is a voice whose language matches, then any English
+   voice, then the first voice. The utterance end releases the queue
+   (`TTS_UTTERANCE_ENDED` and `TTS_UTTERANCE_CANCELED`). Stale callbacks from
+   an utterance `stop_instruction` killed are ignored by utterance id. A
+   watchdog stops the engine and releases the queue if the engine reports idle
+   for over a second with no end callback.
+3. An id with neither file nor sentence logs "no audio for ... continuing
+   silently" once per process and is skipped.
+
+Where TTS does not exist (the headless display server of every test run, or a
+machine with no voices) `tts_get_voices` is empty, TTS never initialises, and a
+text-backed id counts as said at once. The queue drains in the frame it fills,
+with no error. `tests/test_audio.gd` asserts that.
+
+`stop_instruction` and `set_narration_enabled(false)` stop both the recorded
+player and the TTS engine. Recorded narration and TTS share one queue and never
+overlap.
+
+## autoload/scene_manager.gd  (`SceneManager`)
+
+```gdscript
+signal transition_started(to: StringName)
+signal transition_finished(to: StringName)
+signal scene_unavailable(id: StringName, path: String)
+
+const CALIBRATION_SCENE := "res://scenes/calibration.tscn"
+const SETTINGS_SCENE := "res://scenes/settings.tscn"
+const ENERGY_SLICE_SCENE := "res://scenes/minigames/energy_slice.tscn"
+
+func register_scene(id: StringName, path: String) -> void
+func open_calibration() -> void
+func open_settings() -> void
+func open_energy_slice() -> void
+func get_current_scene_id() -> StringName
+```
+
+A missing scene file shows a developer notice with the path and emits
+`scene_unavailable`, never a crash.
+
+## autoload/save_manager.gd  (`SaveManager`)
+
+```gdscript
+func load_profile() -> AccessibilityProfile       # never null
+func save_profile(p: AccessibilityProfile) -> void
+func has_profile() -> bool                        # a calibrated profile is on disk
+func clear_profile() -> void
+func last_load_used_defaults() -> bool
+func get_saved_locale() -> String                 # "" when none was saved
+func save_locale(code: String) -> void
+```
+
+The game must run correctly when the save file is missing or corrupt. Every
+read is type checked, and `_repair` fixes inverted or zero-width limits.
+
+## ui
+
+```gdscript
+# ui/boot.gd, root of scenes/main.tscn
+# Installs the debug overlay, applies the saved profile, then on the next frame
+# opens Energy Slice when SaveManager.has_profile() is true, calibration otherwise.
+```
+
+```gdscript
+class_name HandCursor extends CanvasLayer
+static func to_screen(normalized: Vector2, viewport_size: Vector2) -> Vector2
+static func to_normalized(point: Vector2, viewport_size: Vector2) -> Vector2
+func is_hint_visible() -> bool
+```
+
+```gdscript
+class_name AccessibilityUI            # the settings panel
+signal closed()
+@export var allow_calibration: bool = true
+func get_page() -> int
+func get_visible_target_ids() -> Array[StringName]
+```
+
+```gdscript
+class_name SettingsHost extends Control   # root of scenes/settings.tscn
+# Hosts AccessibilityUI and calls SceneManager.open_energy_slice() on closed.
+```
+
+```gdscript
+class_name DwellTile extends PanelContainer
+signal activated()
+signal focus_changed(focused: bool)
+@export var target_id: StringName
+@export var enabled: bool = true
+func contains_cursor() -> bool
+func is_focused() -> bool
+func set_enabled(value: bool) -> void
+```
+
+`DwellProgress` (a `Sprite2D`) draws the dwell ring. `ui/calibration_ui.gd`
+runs the four-step calibration and calls `SceneManager.open_energy_slice()`
+when it finishes or is skipped.
+
+## Models
+
+Kenney GLBs live under `assets/models/<pack>/` with the pack's
+`Textures/colormap.png` kept at that relative path, because the GLBs reference
+the atlas externally and import untextured without it. `assets/kenney/` holds
+the raw packs and carries a `.gdignore` so Godot never walks them. Kenney
+models in one pack share a single colormap material, so tint a duplicate or a
+`material_override`, never the shared material.
+
+## Hard rules
+
+- Timers exist in Energy Slice itself (spawn pacing), but no menu, setting or
+  calibration step has a deadline.
+- A lost track freezes play. It never costs a life.
+- Settings tiles are at least 280 px on a side, and a tile keeps focus for
+  24 px past its edge so a tremor does not drop a dwell.
+- Text always accompanies an icon. An icon never carries meaning alone.
+  Fossil and renewable targets differ in shape as well as colour.
+- Either hand works. Nothing requires two hands, a closed hand, or a raised arm.
+- Play again is always one button away. The end panel says "Run over" and
+  shows the score, not a failure message.

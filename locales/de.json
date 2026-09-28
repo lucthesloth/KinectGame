@@ -1,0 +1,154 @@
+{
+  "ui": {
+    "cursor": {
+      "hint": "Komm zurück ins Bild"
+    },
+    "accessibility": {
+      "title": "Spieleinstellungen",
+      "instruction": "Hand auf eine Option bewegen und ruhig halten zum Wählen",
+      "subtitle_settings": "Bewegung und Auswahl · 1 von 3",
+      "subtitle_actions": "Ton, Bild und Sprache · 2 von 3",
+      "subtitle_look": "Aussehen · 3 von 3",
+      "on": "Ein",
+      "off": "Aus",
+      "sitting_down": "Im Sitzen",
+      "standing_up": "Im Stehen",
+      "dwell": {
+        "quick": "Schnell",
+        "standard": "Standard",
+        "slow": "Langsam",
+        "slowest": "Am langsamsten"
+      },
+      "swipe": {
+        "small_movement": "Kleine Bewegung",
+        "standard": "Standard",
+        "big_movement": "Große Bewegung"
+      },
+      "smoothing": {
+        "off": "Aus",
+        "light": "Leicht",
+        "medium": "Mittel",
+        "heavy": "Stark"
+      },
+      "hand": {
+        "either": "Jede Hand",
+        "left": "Linke Hand",
+        "right": "Rechte Hand"
+      },
+      "current": "Aktuell",
+      "seconds": "%s s",
+      "decimal": ",",
+      "language": "Sprache",
+      "nav_next": "Nächste Seite",
+      "nav_previous": "Vorherige Seite",
+      "back": "Zurück",
+      "explain": {
+        "acc_dwell": "Wie lange die Hand still auf einer Option bleibt, bis sie gewählt ist.",
+        "acc_swipe": "Wie weit sich die Hand bewegen muss, damit es als Wischen zählt.",
+        "acc_hand": "Welche Hand den Zeiger bewegt. Jede Hand folgt der, die am besten zu sehen ist.",
+        "acc_smoothing": "Beruhigt den Zeiger, wenn die Hand zittert. Stärker fühlt sich langsamer an.",
+        "acc_lang": "Die Sprache für Texte und Sprachanleitung.",
+        "acc_trail": "Die Farbe der leuchtenden Spur, die deinen Händen folgt.",
+        "acc_background": "Das Muster hinter den fliegenden Dingen."
+      },
+      "note": {
+        "acc_motion": "Keine Schnittspuren und Funken",
+        "acc_narration": "Liest die Einrichtungsschritte vor"
+      },
+      "hand_trial": {
+        "left": "Hebe die LINKE HAND und halte sie auf Bestätigen",
+        "right": "Hebe die RECHTE HAND und halte sie auf Bestätigen",
+        "confirm": "Bestätigen",
+        "cancel": "Abbrechen",
+        "timeout": "Nicht bestätigt: zurück zur vorherigen Hand in %d s"
+      },
+      "tiles": {
+        "acc_dwell": "Auswahlzeit",
+        "acc_swipe": "Bewegungsweite",
+        "acc_smoothing": "Hand stabilisieren",
+        "acc_hand": "Spielhand",
+        "acc_seated": "Position",
+        "acc_motion": "Ruhigeres Bild",
+        "acc_narration": "Sprachanleitung",
+        "acc_timers": "Timer",
+        "acc_lang": "Deutsch",
+        "acc_more": "Ton, Bild und Sprache",
+        "acc_reset": "Standard wiederherstellen",
+        "acc_calibrate": "Bewegung kalibrieren",
+        "acc_done": "Zurück zum Spiel",
+        "acc_back": "Bewegung und Auswahl",
+        "acc_look": "Aussehen",
+        "acc_trail": "Handspur",
+        "acc_background": "Hintergrund"
+      },
+      "trail": {
+        "blue": "Blau",
+        "orange": "Orange",
+        "green": "Grün",
+        "purple": "Lila"
+      },
+      "background": {
+        "dark": "Dunkelgrün",
+        "mid": "Grün",
+        "light": "Hellgrün"
+      }
+    },
+    "energy_slice": {
+      "title": "Energie schneiden",
+      "instructions": "Schneide ÖL, GAS und KOHLE im Flug.\nSchone WASSER, WIND und SONNE.\nEin fossiles Ziel verpasst oder ein erneuerbares getroffen: ein Leben weg.\n12 richtige Schnitte geben ein Leben zurück.\nStreiche mit einer oder beiden Händen oder ziehe die Maus.",
+      "start": "Start",
+      "score": "PUNKTE  %d",
+      "lives": "LEBEN  %d / %d",
+      "pause": "Pause",
+      "paused": "Pause",
+      "pause_hint": "Nimm dir Zeit. Die Ziele stehen still.",
+      "continue": "Weiter",
+      "settings": "Einstellungen",
+      "game_over": "Runde beendet",
+      "game_over_hint": "Punkte: %d\nTriff fossile Energie, schone erneuerbare und bilde Serien.",
+      "retry": "Noch mal spielen",
+      "missed": "%s verpasst  -1 Leben",
+      "protect": "%s schonen  -1 Leben",
+      "life_gained": "+%d  Extra-Leben!",
+      "combo": "+%d  x%d Serie",
+      "ready": "Mach dich bereit",
+      "oil": "ÖL",
+      "gas": "GAS",
+      "coal": "KOHLE",
+      "water": "WASSER",
+      "wind": "WIND",
+      "solar": "SONNE",
+      "hand_searching": "Suche deine Hand",
+      "hand_found": "Hand gefunden",
+      "mouse_ready": "Maus bereit",
+      "gesture": "Streiche mit der Hand durch ÖL, GAS und KOHLE, um sie zu schneiden",
+      "starts_when_seen": "Startet, sobald deine Hand zu sehen ist",
+      "go": "Los!"
+    }
+  },
+  "calibration": {
+    "step_count": "Schritt %d von %d",
+    "move_first": "Bewege deine Hand zuerst in die angezeigte Richtung",
+    "left": {
+      "prompt": "Bewege deine Hand so weit nach LINKS, wie es angenehm ist",
+      "hint": "Dann halte sie still"
+    },
+    "right": {
+      "prompt": "Jetzt so weit nach RECHTS, wie es angenehm ist",
+      "hint": "Dann halte sie still"
+    },
+    "up": {
+      "prompt": "Jetzt so weit nach OBEN, wie es angenehm ist",
+      "hint": "Dann halte sie still"
+    },
+    "down": {
+      "prompt": "Jetzt so weit nach UNTEN, wie es angenehm ist",
+      "hint": "Dann halte sie still"
+    },
+    "skip": "Drücke die Leertaste, um mit den Standardeinstellungen zu spielen",
+    "got_it": "Geschafft",
+    "ready": "Bereit",
+    "looking_for_you": "Ich suche dich",
+    "i_can_see_you": "Ich sehe dich"
+  }
+}

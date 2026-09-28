@@ -1,0 +1,154 @@
+{
+  "ui": {
+    "cursor": {
+      "hint": "Volte para o campo de visão"
+    },
+    "accessibility": {
+      "title": "Ajustes do jogo",
+      "instruction": "Mova a mão até uma opção e segure parada para escolher",
+      "subtitle_settings": "Movimento e seleção · 1 de 3",
+      "subtitle_actions": "Som, tela e idioma · 2 de 3",
+      "subtitle_look": "Visual do jogo · 3 de 3",
+      "on": "Ligado",
+      "off": "Desligado",
+      "sitting_down": "Sentado",
+      "standing_up": "Em pé",
+      "dwell": {
+        "quick": "Rápido",
+        "standard": "Padrão",
+        "slow": "Devagar",
+        "slowest": "Mais devagar"
+      },
+      "swipe": {
+        "small_movement": "Movimento pequeno",
+        "standard": "Padrão",
+        "big_movement": "Movimento grande"
+      },
+      "smoothing": {
+        "off": "Desligado",
+        "light": "Leve",
+        "medium": "Médio",
+        "heavy": "Forte"
+      },
+      "hand": {
+        "either": "Qualquer mão",
+        "left": "Mão esquerda",
+        "right": "Mão direita"
+      },
+      "current": "Atual",
+      "seconds": "%s s",
+      "decimal": ",",
+      "language": "Idioma",
+      "nav_next": "Próxima página",
+      "nav_previous": "Página anterior",
+      "back": "Voltar",
+      "explain": {
+        "acc_dwell": "Quanto tempo a mão fica parada sobre uma opção até ela ser escolhida.",
+        "acc_swipe": "Quanto a mão precisa andar para contar como um gesto de deslizar.",
+        "acc_hand": "Qual mão move o cursor. Qualquer mão segue a que aparece melhor.",
+        "acc_smoothing": "Deixa o cursor mais firme se a mão treme. Mais forte fica mais lento.",
+        "acc_lang": "O idioma dos textos e das instruções por voz.",
+        "acc_trail": "A cor do rastro brilhante que segue as suas mãos.",
+        "acc_background": "A estampa atrás dos itens lançados."
+      },
+      "note": {
+        "acc_motion": "Sem rastros nem faíscas",
+        "acc_narration": "Lê em voz alta os passos da calibração"
+      },
+      "hand_trial": {
+        "left": "Levante a MÃO ESQUERDA e segure em Confirmar",
+        "right": "Levante a MÃO DIREITA e segure em Confirmar",
+        "confirm": "Confirmar",
+        "cancel": "Cancelar",
+        "timeout": "Sem confirmação, volta à mão anterior em %d s"
+      },
+      "tiles": {
+        "acc_dwell": "Tempo para selecionar",
+        "acc_swipe": "Distância do movimento",
+        "acc_smoothing": "Estabilizar a mão",
+        "acc_hand": "Mão para jogar",
+        "acc_seated": "Posição",
+        "acc_motion": "Tela mais calma",
+        "acc_narration": "Instruções por voz",
+        "acc_timers": "Cronômetros",
+        "acc_lang": "Português",
+        "acc_more": "Som, tela e idioma",
+        "acc_reset": "Restaurar padrões",
+        "acc_calibrate": "Calibrar movimentos",
+        "acc_done": "Voltar ao jogo",
+        "acc_back": "Movimento e seleção",
+        "acc_look": "Visual do jogo",
+        "acc_trail": "Rastro da mão",
+        "acc_background": "Fundo"
+      },
+      "trail": {
+        "blue": "Azul",
+        "orange": "Laranja",
+        "green": "Verde",
+        "purple": "Roxo"
+      },
+      "background": {
+        "dark": "Verde-escuro",
+        "mid": "Verde",
+        "light": "Verde-claro"
+      }
+    },
+    "energy_slice": {
+      "title": "Corte a energia suja",
+      "instructions": "Corte PETRÓLEO, GÁS e CARVÃO no ar.\nPoupe ÁGUA, VENTO e SOL.\nErrar uma fonte fóssil ou cortar uma renovável tira uma vida.\n12 cortes certos devolvem uma vida.\nUse uma ou as duas mãos, ou arraste o mouse.",
+      "start": "Começar",
+      "score": "PONTOS  %d",
+      "lives": "VIDAS  %d / %d",
+      "pause": "Pausar",
+      "paused": "Pausado",
+      "pause_hint": "Pode respirar. Os alvos estão parados.",
+      "continue": "Continuar",
+      "settings": "Ajustes",
+      "game_over": "Fim da rodada",
+      "game_over_hint": "Pontos: %d\nCorte fontes sujas, poupe as limpas e faça combos.",
+      "retry": "Jogar de novo",
+      "missed": "Errou %s  -1 vida",
+      "protect": "Poupe %s  -1 vida",
+      "life_gained": "+%d  Vida extra!",
+      "combo": "+%d  x%d combo",
+      "ready": "Prepare-se",
+      "oil": "PETRÓLEO",
+      "gas": "GÁS",
+      "coal": "CARVÃO",
+      "water": "ÁGUA",
+      "wind": "VENTO",
+      "solar": "SOL",
+      "hand_searching": "Procurando sua mão",
+      "hand_found": "Mão encontrada",
+      "mouse_ready": "Mouse pronto",
+      "gesture": "Passe a mão através de PETRÓLEO, GÁS e CARVÃO para cortar",
+      "starts_when_seen": "Começa quando sua mão ficar à vista",
+      "go": "Já!"
+    }
+  },
+  "calibration": {
+    "step_count": "Etapa %d de %d",
+    "move_first": "Mova a mão na direção indicada primeiro",
+    "left": {
+      "prompt": "Mova a mão para a ESQUERDA até onde for confortável",
+      "hint": "Depois segure sem mexer"
+    },
+    "right": {
+      "prompt": "Agora para a DIREITA, até onde for confortável",
+      "hint": "Depois segure sem mexer"
+    },
+    "up": {
+      "prompt": "Agora para CIMA, até onde for confortável",
+      "hint": "Depois segure sem mexer"
+    },
+    "down": {
+      "prompt": "Agora para BAIXO, até onde for confortável",
+      "hint": "Depois segure sem mexer"
+    },
+    "skip": "Aperte ESPAÇO para pular e usar os ajustes padrão",
+    "got_it": "Isso aí",
+    "ready": "Pronto",
+    "looking_for_you": "Procurando você",
+    "i_can_see_you": "Estou vendo você"
+  }
+}

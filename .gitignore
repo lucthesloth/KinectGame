@@ -1,0 +1,16 @@
+.godot/
+.import/
+export.cfg
+export_presets.cfg
+*.translation
+bin/
+obj/
+*.user
+.vs/
+Thumbs.db
+.vscode/
+
+# Local builds and archives
+*.exe
+*.pck
+*.7z

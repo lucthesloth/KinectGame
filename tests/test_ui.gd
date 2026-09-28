@@ -1,0 +1,689 @@
+## Headless checks for the presentation layer.
+##
+##     godot --headless --path . --script tests/test_ui.gd
+##
+## Exits 0 when everything passes, 1 otherwise, matching tests/test_input.gd so
+## both drop into the same build step.
+##
+## What is worth testing in a UI layer is the arithmetic and the rules, not the
+## pixels. So: the frame the dwell ring picks for a given progress, the 140 px
+## target floor, the settings panel writing through AccessibilityManager, and the
+## boot and settings scenes leading into Energy Slice. Layout is checked by
+## looking at it.
+##
+## Nothing under test is named at compile time. A --script main loop is compiled
+## before the autoloads are registered, so a static reference to any class that
+## says `InputManager` would fail to compile that class and take the suite with
+## it. Everything is loaded inside the first process frame instead, by which
+## point the autoloads exist and the real game's own load order is what runs.
+extends SceneTree
+
+const PROFILE_PATH: String = "user://profile.cfg"
+const BACKUP_PATH: String = "user://profile.cfg.uitestbackup"
+
+## docs/ARCHITECTURE.md: every interactive target is at least 140 px radius at
+## 1920x1080. Restated here so the test fails if the constant in ui/ is lowered.
+const MINIMUM_TARGET_SIDE: float = 280.0
+
+## Nothing in ui/ may know what produced the numbers it draws.
+const FORBIDDEN_IN_UI_SOURCE: PackedStringArray = [
+	"UDP", "PacketPeer", "kinect", "Kinect", "JSON", "skeleton", "joint",
+]
+
+var _access: Node
+
+var _dwell_progress: GDScript
+var _dwell_tile: GDScript
+
+var _passed: int = 0
+var _failed: int = 0
+var _ran: bool = false
+
+
+func _process(_delta: float) -> bool:
+	if _ran:
+		return true
+	_ran = true
+
+	_access = root.get_node(^"AccessibilityManager")
+
+	_dwell_progress = load("res://ui/dwell_progress.gd") as GDScript
+	_dwell_tile = load("res://ui/dwell_tile.gd") as GDScript
+
+	print("")
+	print("=== Energy Slice UI tests ===")
+	print("")
+
+	_backup_profile()
+
+	_test_ui_scripts_compile()
+	_test_dwell_ring_frame_mapping()
+	_test_dwell_ring_tracks_decay()
+	_test_targets_clear_the_size_floor()
+	_test_accessibility_ui_writes_through_the_manager()
+	_test_hand_picker_cannot_strand_the_cursor()
+	_test_fresh_tiles_wait_for_the_hand_to_arrive()
+	_test_one_hold_fires_once()
+	_test_overlap_strip_has_one_owner()
+	_test_tile_charge_clears_when_the_player_leaves()
+	_test_boot_scene_routes_into_the_game()
+	_test_settings_scene_comes_back_to_the_game()
+	_test_ui_layer_never_mentions_the_device()
+
+	_restore_profile()
+
+	print("")
+	print("=== %d passed, %d failed ===" % [_passed, _failed])
+	quit(1 if _failed > 0 else 0)
+	return true
+
+
+func _test_ui_scripts_compile() -> void:
+	_begin("every script in ui/ compiles")
+
+	var directory := DirAccess.open("res://ui")
+	if directory == null:
+		_expect(false, "ui/ can be read")
+		return
+	for file_name in directory.get_files():
+		if not file_name.ends_with(".gd"):
+			continue
+		var script := load("res://ui/%s" % file_name) as GDScript
+		_expect(script != null and script.can_instantiate(), "ui/%s" % file_name)
+
+
+# --- Dwell ring --------------------------------------------------------------
+
+
+## docs/ASSETS.md pins this: frame = round(progress * 20), clamped to 0..20.
+func _test_dwell_ring_frame_mapping() -> void:
+	_begin("the dwell ring picks its frame from progress")
+
+	_expect_int(_frame(0.0), 0, "0% is frame 0")
+	_expect_int(_frame(1.0), 20, "100% is frame 20")
+	_expect_int(_frame(0.5), 10, "50% is frame 10")
+	_expect_int(_frame(0.25), 5, "25% is frame 5")
+	_expect_int(_frame(0.75), 15, "75% is frame 15")
+
+	# Rounding, not truncation: a hold most of the way to the next step should
+	# show the next step.
+	_expect_int(_frame(0.024), 0, "just above 0 is still frame 0")
+	_expect_int(_frame(0.026), 1, "half a step up is frame 1")
+	_expect_int(_frame(0.974), 19, "just short of full is frame 19")
+
+	# Out of range must clamp rather than index past the end of the sequence.
+	_expect_int(_frame(-0.5), 0, "negative progress clamps to frame 0")
+	_expect_int(_frame(1.9), 20, "overshoot clamps to frame 20")
+
+	# Every frame is reachable and the sequence never goes backwards while
+	# progress goes forwards.
+	var seen: Dictionary = {}
+	var previous := -1
+	var monotonic := true
+	for step in 2001:
+		var frame := _frame(float(step) / 2000.0)
+		if frame < previous:
+			monotonic = false
+		previous = frame
+		seen[frame] = true
+	_expect(monotonic, "the frame never goes down while progress goes up")
+	_expect_int(seen.size(), 21, "all 21 frames are reachable")
+
+
+## The reason the ring is driven by progress rather than played on a clock: a
+## hand that drifts off target loses progress, and the ring has to follow it
+## back down.
+func _test_dwell_ring_tracks_decay() -> void:
+	_begin("the ring follows progress back down when a hold slips")
+
+	var ring: Node = _dwell_progress.new()
+
+	ring.call("set_progress", 0.8)
+	_expect_int(int(ring.call("get_frame_index")), 16, "an 80% hold shows frame 16")
+	ring.call("set_progress", 0.4)
+	_expect_int(int(ring.call("get_frame_index")), 8, "drifting back to 40% shows frame 8")
+	ring.call("set_progress", 0.0)
+	_expect_int(int(ring.call("get_frame_index")), 0, "a lost hold shows frame 0")
+
+	# The texture actually changes with the frame, so the number above is not
+	# just bookkeeping.
+	ring.call("set_progress", 1.0)
+	var full: Texture2D = ring.get("texture")
+	ring.call("set_progress", 0.5)
+	var half: Texture2D = ring.get("texture")
+	_expect(full != null and half != null and full != half, "the drawn texture changes with the frame")
+
+	var frames: Array = _dwell_progress.get_script_constant_map()["FRAMES"]
+	_expect_int(frames.size(), 21, "21 frames are loaded")
+	var distinct: Dictionary = {}
+	var all_present := true
+	for texture: Variant in frames:
+		if texture == null:
+			all_present = false
+			continue
+		distinct[texture] = true
+	_expect(all_present, "no frame is missing from the sequence")
+	_expect_int(distinct.size(), 21, "each frame is a distinct texture")
+
+	ring.free()
+
+
+func _frame(progress: float) -> int:
+	return int(_dwell_progress.call("frame_for_progress", progress))
+
+
+# --- Accessibility rules -----------------------------------------------------
+
+
+## Every interactive target is at least 140 px radius at 1920x1080, which means
+## no dwell tile is ever smaller than 280 on a side.
+func _test_targets_clear_the_size_floor() -> void:
+	_begin("every dwell target clears the 140 px radius floor")
+
+	_expect(
+		float(_dwell_tile.get_script_constant_map()["MINIMUM_SIDE"]) >= MINIMUM_TARGET_SIDE,
+		"the floor in ui/dwell_tile.gd is still %d px" % int(MINIMUM_TARGET_SIDE)
+	)
+
+	for path: String in [
+		"res://scenes/ui/accessibility_ui.tscn",
+	]:
+		var screen := _instantiate(path)
+		if screen == null:
+			continue
+		var tiles: Array[Node] = []
+		_collect_tiles(screen, tiles)
+		_expect(tiles.size() > 0, "%s has dwell targets (%d)" % [path.get_file(), tiles.size()])
+		for tile: Node in tiles:
+			var control := tile as Control
+			var side := minf(control.custom_minimum_size.x, control.custom_minimum_size.y)
+			_expect(
+				side >= MINIMUM_TARGET_SIDE,
+				"%s / %s is %d px on its short side" % [path.get_file(), control.name, int(side)]
+			)
+		screen.queue_free()
+
+
+func _test_accessibility_ui_writes_through_the_manager() -> void:
+	_begin("the settings panel writes through AccessibilityManager")
+
+	var panel := _instantiate("res://scenes/ui/accessibility_ui.tscn")
+	if panel == null:
+		return
+
+	var ids: Array = panel.call("get_visible_target_ids")
+	_expect_int(ids.size(), 8, "the first page holds eight targets")
+	_expect(
+		ids.has(&"acc_calibrate") and ids.has(&"acc_more") and ids.has(&"acc_done"),
+		"the first page keeps calibration, the way to more settings, and the way out apart"
+	)
+
+	# A setting with several values opens a picker of named choices.
+	_activate(panel, &"acc_dwell")
+	_expect_int(int(panel.call("get_view")), 1, "holding the hold-time tile opens its picker")
+	var choices: Array = panel.call("get_visible_target_ids")
+	_expect(choices.has(&"acc_dwell_choice_0") and choices.has(&"acc_dwell_choice_3")
+		and choices.has(&"acc_picker_back"), "the picker shows four choices and a way back")
+	var current := panel.find_child("Tile_acc_dwell_choice_1", true, false)
+	_expect(current != null and bool(current.get("selected")), "the current hold time is marked")
+
+	var profile: AccessibilityProfile = _call(_access, "get_profile", [])
+	_activate(panel, &"acc_dwell_choice_3")
+	profile = _call(_access, "get_profile", [])
+	_expect(is_equal_approx(profile.dwell_duration, 2.6), "choosing the slowest hold time applies it (%.2f)" % profile.dwell_duration)
+	_expect_int(int(panel.call("get_view")), 0, "choosing a value goes back to the page")
+
+	_activate(panel, &"acc_dwell")
+	_activate(panel, &"acc_picker_back")
+	profile = _call(_access, "get_profile", [])
+	_expect(is_equal_approx(profile.dwell_duration, 2.6) and int(panel.call("get_view")) == 0,
+		"backing out of a picker changes nothing")
+
+	# A two-value setting flips with one hold.
+	var seated_before := profile.seated_mode
+	_activate(panel, &"acc_seated")
+	profile = _call(_access, "get_profile", [])
+	_expect(profile.seated_mode != seated_before, "the position tile flips seated mode")
+
+	_activate(panel, &"acc_smoothing")
+	var smoothing_before := profile.input_smoothing
+	_activate(panel, &"acc_smoothing_choice_2")
+	profile = _call(_access, "get_profile", [])
+	_expect(
+		not is_equal_approx(profile.input_smoothing, smoothing_before) and is_equal_approx(profile.input_smoothing, 0.5),
+		"the steadying picker changes smoothing (%.2f to %.2f)" % [
+			smoothing_before, profile.input_smoothing
+		]
+	)
+
+	_activate(panel, &"acc_more")
+	var actions: Array = panel.call("get_visible_target_ids")
+	_expect(
+		actions.has(&"acc_lang") and actions.has(&"acc_timers") and actions.has(&"acc_motion")
+		and actions.has(&"acc_narration") and actions.has(&"acc_reset")
+		and actions.has(&"acc_back") and actions.has(&"acc_done"),
+		"the second page offers sound, screen and language, a way back and a way out"
+	)
+
+	var reduced_before := profile.reduced_motion
+	_activate(panel, &"acc_motion")
+	profile = _call(_access, "get_profile", [])
+	_expect(profile.reduced_motion != reduced_before, "the calmer-screen tile toggles reduced motion")
+
+	var narration_before := profile.voice_instructions
+	_activate(panel, &"acc_narration")
+	profile = _call(_access, "get_profile", [])
+	_expect(profile.voice_instructions != narration_before, "the spoken-words tile toggles narration")
+
+	var timers_before := profile.timers_enabled
+	_activate(panel, &"acc_timers")
+	profile = _call(_access, "get_profile", [])
+	_expect(profile.timers_enabled != timers_before, "the timers tile toggles timers")
+
+	# The third page holds how Energy Slice looks: trail colour and background.
+	_activate(panel, &"acc_look")
+	var look: Array = panel.call("get_visible_target_ids")
+	_expect_int(int(panel.call("get_page")), 2, "the game look tile opens the third page")
+	_expect(
+		look.has(&"acc_trail") and look.has(&"acc_background") and look.has(&"acc_back") and look.has(&"acc_done"),
+		"the look page offers the trail, the background, a way back and a way out"
+	)
+	_activate(panel, &"acc_trail")
+	_expect(panel.call("get_visible_target_ids").has(&"acc_trail_choice_3"), "the trail picker lists four colours")
+	_activate(panel, &"acc_trail_choice_3")
+	profile = _call(_access, "get_profile", [])
+	_expect_int(profile.trail_style, 3, "picking purple sets the trail style")
+	_activate(panel, &"acc_background")
+	_activate(panel, &"acc_background_choice_2")
+	profile = _call(_access, "get_profile", [])
+	_expect_int(profile.background_style, 2, "picking light green sets the background")
+	_activate(panel, &"acc_back")
+	_expect_int(int(panel.call("get_page")), 1, "back from the look page returns to the second page")
+
+	# Every change is written to disk as it is made, so a player who walks away
+	# does not lose the settings they just worked to reach.
+	_expect(bool(_call(root.get_node(^"SaveManager"), "has_profile", [])), "the panel saved the profile")
+
+	# Reset restores the comfort settings but keeps the reach the player
+	# demonstrated with their own body. It lives on the second page, which is
+	# reached by the same kind of hold as everything else.
+	profile.left_limit = -0.11
+	profile.right_limit = 0.11
+	_call(_access, "set_profile", [profile])
+
+	_activate(panel, &"acc_reset")
+	_expect_int(
+		int(panel.call("get_page")), 0,
+		"resetting hands the player back to the settings they can see"
+	)
+	profile = _call(_access, "get_profile", [])
+	_expect(
+		is_equal_approx(profile.dwell_duration, AccessibilityProfile.new().dwell_duration),
+		"reset puts the hold time back to standard"
+	)
+	_expect(
+		is_equal_approx(profile.left_limit, -0.11) and is_equal_approx(profile.right_limit, 0.11),
+		"reset keeps the calibrated reach"
+	)
+
+	panel.queue_free()
+
+
+## Choosing a specific hand is only applied on trial. If the new hand never
+## reaches Confirm, the previous hand comes back on its own, so a player whose
+## chosen hand is out of view is never left with a cursor that cannot move.
+func _test_hand_picker_cannot_strand_the_cursor() -> void:
+	_begin("choosing a hand needs confirming with that hand, or it reverts")
+
+	var panel := _instantiate("res://scenes/ui/accessibility_ui.tscn")
+	if panel == null:
+		return
+	var profile: AccessibilityProfile = _call(_access, "get_profile", [])
+	profile.auto_hand = true
+	profile.preferred_hand = GenericJoint.Id.HAND_RIGHT
+	_call(_access, "set_profile", [profile])
+	_call(root.get_node(^"SaveManager"), "save_profile", [profile])
+
+	_activate(panel, &"acc_hand")
+	_activate(panel, &"acc_hand_choice_1")
+	profile = _call(_access, "get_profile", [])
+	_expect(bool(panel.call("is_hand_trial_active")), "choosing the left hand starts a trial")
+	_expect(not profile.auto_hand and profile.preferred_hand == GenericJoint.Id.HAND_LEFT,
+		"during the trial the cursor follows the left hand")
+	var ids: Array = panel.call("get_visible_target_ids")
+	_expect(ids.has(&"acc_hand_confirm") and ids.has(&"acc_hand_cancel"), "the trial offers Confirm and Cancel")
+	var saved: AccessibilityProfile = _call(root.get_node(^"SaveManager"), "load_profile", [])
+	_expect(saved.auto_hand, "the trial hand is not saved before it is confirmed")
+
+	# Nobody holds Confirm: the time runs out and the old hand is back.
+	panel.call("_process", 4.0)
+	_expect(bool(panel.call("is_hand_trial_active")), "the trial is still open after 4 s")
+	panel.call("_process", 7.0)
+	profile = _call(_access, "get_profile", [])
+	_expect(not bool(panel.call("is_hand_trial_active")), "the trial ends when its time runs out")
+	_expect(profile.auto_hand and profile.preferred_hand == GenericJoint.Id.HAND_RIGHT,
+		"a trial nobody confirmed restores the previous hand")
+
+	_activate(panel, &"acc_hand")
+	_activate(panel, &"acc_hand_choice_1")
+	_activate(panel, &"acc_hand_cancel")
+	profile = _call(_access, "get_profile", [])
+	_expect(profile.auto_hand, "Cancel restores the previous hand")
+
+	_activate(panel, &"acc_hand")
+	_activate(panel, &"acc_hand_choice_2")
+	root.remove_child(panel)
+	panel.free()
+	profile = _call(_access, "get_profile", [])
+	_expect(profile.auto_hand, "leaving the screen during a trial restores the previous hand")
+	panel = _instantiate("res://scenes/ui/accessibility_ui.tscn")
+
+	_activate(panel, &"acc_hand")
+	_activate(panel, &"acc_hand_choice_1")
+	_activate(panel, &"acc_hand_confirm")
+	profile = _call(_access, "get_profile", [])
+	_expect(not bool(panel.call("is_hand_trial_active")), "Confirm ends the trial")
+	_expect(not profile.auto_hand and profile.preferred_hand == GenericJoint.Id.HAND_LEFT,
+		"Confirm keeps the left hand")
+	panel.call("_process", 20.0)
+	profile = _call(_access, "get_profile", [])
+	_expect(profile.preferred_hand == GenericJoint.Id.HAND_LEFT, "a confirmed hand does not time out")
+
+	# Either hand needs no trial: any visible hand drives the cursor.
+	_activate(panel, &"acc_hand")
+	_activate(panel, &"acc_hand_choice_0")
+	profile = _call(_access, "get_profile", [])
+	_expect(profile.auto_hand and not bool(panel.call("is_hand_trial_active")), "Either hand applies at once")
+	panel.queue_free()
+
+
+## A screen that appears under a resting hand must not fire the tile beneath
+## it. A tile arms only once the cursor has been outside it and ARM_DELAY has
+## passed.
+func _test_fresh_tiles_wait_for_the_hand_to_arrive() -> void:
+	_begin("a new tile ignores a hand that was already resting on it")
+
+	var delay := float(_dwell_tile.get_script_constant_map()["ARM_DELAY"])
+	var tile: Control = _dwell_tile.new()
+	tile.set("target_id", &"test_fresh_tile")
+	root.add_child(tile)
+	var fired := [0]
+	tile.connect(&"activated", func() -> void: fired[0] += 1)
+
+	tile.call("_step", true, delay * 3.0)
+	_expect(not bool(tile.call("is_armed")), "inside from birth, the tile stays disarmed however long the hand rests")
+	tile.call("_on_dwell_completed", &"test_fresh_tile")
+	_expect_int(fired[0], 0, "a completed hold on a disarmed tile does nothing")
+	tile.call("_step", false, 0.01)
+	tile.call("_step", true, 0.01)
+	_expect(bool(tile.call("is_armed")), "after the hand leaves and comes back, the tile is armed")
+	tile.queue_free()
+
+	var young: Control = _dwell_tile.new()
+	young.set("target_id", &"test_young_tile")
+	root.add_child(young)
+	young.call("_step", false, delay * 0.4)
+	young.call("_step", true, delay * 0.2)
+	_expect(not bool(young.call("is_armed")), "a hand sweeping in before ARM_DELAY does not arm the tile")
+	young.call("_step", false, delay)
+	young.call("_step", true, 0.01)
+	_expect(bool(young.call("is_armed")), "the same sweep after ARM_DELAY does")
+	young.queue_free()
+
+
+## One hold, one activation. A hand that stays on a tile after it fires does
+## not fire it again until it leaves.
+func _test_one_hold_fires_once() -> void:
+	_begin("one hold activates a tile once")
+
+	var delay := float(_dwell_tile.get_script_constant_map()["ARM_DELAY"])
+	var tile: Control = _dwell_tile.new()
+	tile.set("target_id", &"test_once_tile")
+	root.add_child(tile)
+	var fired := [0]
+	tile.connect(&"activated", func() -> void: fired[0] += 1)
+	tile.call("_step", false, delay)
+	tile.call("_step", true, 0.01)
+	tile.call("_on_dwell_completed", &"test_once_tile")
+	_expect_int(fired[0], 1, "the first completed hold fires")
+	tile.call("_step", true, 1.0)
+	tile.call("_on_dwell_completed", &"test_once_tile")
+	_expect_int(fired[0], 1, "holding on does not fire again")
+	tile.call("_step", false, 0.01)
+	tile.call("_step", true, 0.01)
+	tile.call("_on_dwell_completed", &"test_once_tile")
+	_expect_int(fired[0], 2, "leaving and coming back fires again")
+	tile.call("_on_dwell_completed", &"some_other_target")
+	_expect_int(fired[0], 2, "another target's hold does not fire this tile")
+	tile.queue_free()
+
+
+## Neighbouring tiles overlap inside their edge forgiveness. A hand in that
+## strip is "inside" both, and the tile that already owns the cursor keeps it,
+## so the two never trade the claim frame by frame and restart the hold.
+func _test_overlap_strip_has_one_owner() -> void:
+	_begin("a hand in the overlap strip between two tiles has one owner")
+
+	var im := root.get_node(^"InputManager")
+	# Earlier tests leave tiles queued for deletion that may still own the cursor.
+	im.set_cursor_owner(&"")
+	var delay := float(_dwell_tile.get_script_constant_map()["ARM_DELAY"])
+	var first: Control = _dwell_tile.new()
+	first.set("target_id", &"test_strip_a")
+	root.add_child(first)
+	var second: Control = _dwell_tile.new()
+	second.set("target_id", &"test_strip_b")
+	root.add_child(second)
+	first.call("_step", false, delay)
+	second.call("_step", false, delay)
+	first.call("_step", true, 0.01)
+	_expect(im.get_cursor_owner() == &"test_strip_a", "the first tile the hand reaches claims the cursor")
+	var changes := [0]
+	var last := [im.get_cursor_owner()]
+	for i in 30:
+		second.call("_step", true, 0.016)
+		first.call("_step", true, 0.016)
+		if im.get_cursor_owner() != last[0]:
+			changes[0] += 1
+			last[0] = im.get_cursor_owner()
+	_expect_int(changes[0], 0, "30 frames in the strip never hand the claim across")
+	_expect(im.get_cursor_owner() == &"test_strip_a", "the tile that had the hand keeps it")
+	first.call("_step", false, 0.016)
+	second.call("_step", true, 0.016)
+	_expect(im.get_cursor_owner() == &"test_strip_b", "once the hand leaves the first tile, the neighbour takes over")
+	second.call("_step", false, 0.016)
+	_expect(im.get_cursor_owner() == &"", "leaving both tiles releases the cursor")
+	first.queue_free()
+	second.queue_free()
+
+
+## A hold in progress when the player walks out of view clears the tile's
+## charge bar instead of leaving it frozen part-full.
+func _test_tile_charge_clears_when_the_player_leaves() -> void:
+	_begin("a tile's charge clears when the player is lost")
+
+	var im := root.get_node(^"InputManager")
+	# Earlier tests leave tiles queued for deletion that may still own the cursor.
+	im.set_cursor_owner(&"")
+	var delay := float(_dwell_tile.get_script_constant_map()["ARM_DELAY"])
+	var saved_active = im.get("_active")
+	var saved_state = im.get("_state")
+	var saved_tracked: bool = im.get("_tracked")
+	var state := PlayerInputState.new()
+	state.player_tracked = true
+	state.set_joint(GenericJoint.Id.HAND_RIGHT,
+		JointData.create(Vector3(0.2, 0.4, 1.8), GenericJoint.Tracking.TRACKED))
+	im.set("_active", null)
+	im.set("_state", state)
+	im.set("_tracked", true)
+
+	var tile: Control = _dwell_tile.new()
+	tile.set("target_id", &"test_charge_tile")
+	root.add_child(tile)
+	tile.call("_step", false, delay)
+	tile.call("_step", true, 0.01)
+	# The first feed starts the hold, the second one charges it.
+	im.get("_dwell").feed(true, Vector2(0.5, 0.5), 0.1)
+	im.get("_dwell").feed(true, Vector2(0.5, 0.5), 0.3)
+	_expect(float(tile.get("_charge")) > 0.0, "the tile shows the hold charging")
+	state.player_tracked = false
+	im.call("_update_tracking")
+	_expect(is_zero_approx(float(tile.get("_charge"))), "losing the player clears the charge")
+
+	tile.queue_free()
+	im.set_cursor_owner(&"")
+	im.set("_active", saved_active)
+	im.set("_state", saved_state)
+	im.set("_tracked", saved_tracked)
+
+
+## The boot scene has no choices of its own. It picks calibration on a first
+## run and Energy Slice after that, and both scenes exist.
+func _test_boot_scene_routes_into_the_game() -> void:
+	_begin("the boot scene routes into calibration or Energy Slice")
+
+	var source := FileAccess.get_file_as_string("res://ui/boot.gd")
+	_expect(source.contains("open_energy_slice") and source.contains("open_calibration"),
+		"boot.gd opens Energy Slice or calibration")
+	_expect(ResourceLoader.exists("res://scenes/minigames/energy_slice.tscn"), "the Energy Slice scene exists")
+	_expect(ResourceLoader.exists("res://scenes/calibration.tscn"), "the calibration scene exists")
+	_expect(
+		str(ProjectSettings.get_setting("application/run/main_scene")) == "res://scenes/main.tscn",
+		"the project boots through scenes/main.tscn"
+	)
+	var calibration := FileAccess.get_file_as_string("res://ui/calibration_ui.gd")
+	_expect(calibration.contains("SceneManager.open_energy_slice()"),
+		"finishing or skipping calibration opens Energy Slice")
+
+
+func _test_settings_scene_comes_back_to_the_game() -> void:
+	_begin("the settings scene is reachable and closed goes back to Energy Slice")
+
+	var settings := _instantiate("res://scenes/settings.tscn")
+	if settings == null:
+		return
+	var panel := settings.get_node_or_null(^"Panel")
+	_expect(panel != null, "the settings scene hosts the accessibility panel")
+	var page_cue := panel.get_node_or_null(^"Layout/Header/Page") as Label if panel != null else null
+	_expect(page_cue != null and page_cue.text.contains("1"), "the first settings page has a page cue")
+	settings.queue_free()
+
+	var host := FileAccess.get_file_as_string("res://ui/settings_host.gd")
+	_expect(host.contains("SceneManager.open_energy_slice()"), "closing settings returns to Energy Slice")
+
+	# A host can hide the recalibrate tile when recalibrating would be unsafe.
+	var locked_panel := (load("res://scenes/ui/accessibility_ui.tscn") as PackedScene).instantiate()
+	locked_panel.set("allow_calibration", false)
+	root.add_child(locked_panel)
+	var visible_ids: Array = locked_panel.call("get_visible_target_ids")
+	_expect(not visible_ids.has(&"acc_calibrate"), "allow_calibration = false hides the recalibrate tile")
+	locked_panel.queue_free()
+
+
+## The layer rule from docs/CONTRACTS.md, checked rather than trusted: nothing in
+## ui/ may mention a transport, a payload format, a device or a joint.
+func _test_ui_layer_never_mentions_the_device() -> void:
+	_begin("nothing in ui/ knows what produced its numbers")
+
+	var directory := DirAccess.open("res://ui")
+	if directory == null:
+		_expect(false, "ui/ can be read")
+		return
+
+	var checked := 0
+	for file_name in directory.get_files():
+		if not file_name.ends_with(".gd"):
+			continue
+		# The one deliberate exception. The debug overlay exists to show the
+		# whole input chain at once, including how many joints arrived, and is
+		# never on screen during play.
+		if file_name == "debug_overlay.gd":
+			continue
+		checked += 1
+		var source := FileAccess.get_file_as_string("res://ui/%s" % file_name)
+		var offenders := PackedStringArray()
+		for word in FORBIDDEN_IN_UI_SOURCE:
+			if source.find(word) >= 0:
+				offenders.append(word)
+		_expect(
+			offenders.is_empty(),
+			"ui/%s mentions nothing below its layer%s" % [
+				file_name,
+				"" if offenders.is_empty() else ": " + ", ".join(offenders),
+			]
+		)
+	_expect(checked >= 5, "%d scripts in ui/ were checked" % checked)
+
+
+# --- Harness -----------------------------------------------------------------
+
+
+func _call(target: Node, method: String, args: Array) -> Variant:
+	return target.callv(method, args)
+
+
+func _instantiate(path: String) -> Node:
+	var packed := load(path) as PackedScene
+	if packed == null:
+		_expect(false, "%s loads" % path)
+		return null
+	var node := packed.instantiate()
+	root.add_child(node)
+	return node
+
+
+## Fires a tile the way a completed hold would, without waiting out a real dwell.
+func _activate(panel: Node, target_id: StringName) -> void:
+	var tile := panel.find_child("Tile_%s" % String(target_id), true, false)
+	if tile == null:
+		_expect(false, "the panel has a \"%s\" tile" % String(target_id))
+		return
+	tile.emit_signal(&"activated")
+
+
+## A dwell tile identified by what it can do rather than by its class, because
+## naming the class here would compile it before the autoloads exist.
+func _collect_tiles(node: Node, into: Array[Node]) -> void:
+	if node is Control and node.has_signal(&"activated") and node.has_method(&"contains_cursor"):
+		into.append(node)
+	for child in node.get_children():
+		_collect_tiles(child, into)
+
+
+func _backup_profile() -> void:
+	if not FileAccess.file_exists(PROFILE_PATH):
+		return
+	var data := FileAccess.get_file_as_bytes(PROFILE_PATH)
+	var backup := FileAccess.open(BACKUP_PATH, FileAccess.WRITE)
+	if backup != null:
+		backup.store_buffer(data)
+		backup.close()
+
+
+func _restore_profile() -> void:
+	if FileAccess.file_exists(BACKUP_PATH):
+		var data := FileAccess.get_file_as_bytes(BACKUP_PATH)
+		var restored := FileAccess.open(PROFILE_PATH, FileAccess.WRITE)
+		if restored != null:
+			restored.store_buffer(data)
+			restored.close()
+		DirAccess.remove_absolute(BACKUP_PATH)
+	elif FileAccess.file_exists(PROFILE_PATH):
+		DirAccess.remove_absolute(PROFILE_PATH)
+
+
+func _begin(title: String) -> void:
+	print("- %s" % title)
+
+
+func _expect(condition: bool, description: String) -> void:
+	if condition:
+		_passed += 1
+		print("    ok    %s" % description)
+	else:
+		_failed += 1
+		print("    FAIL  %s" % description)
+
+
+func _expect_int(value: int, target: int, description: String) -> void:
+	_expect(value == target, "%s (got %d)" % [description, value])

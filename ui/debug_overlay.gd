@@ -1,0 +1,390 @@
+## The developer's window into the input layer. F1 toggles, F2 recalibrates.
+## While it is open, F3..F10 drive the Kinect bridge supervisor (see
+## [constant BRIDGE_KEYS]) and the right-hand panel has the same buttons.
+##
+## This is the one place that shows the whole chain at once: which source won
+## arbitration, what that source says about itself, the raw metres coming in,
+## the calibrated cursor those metres become, the span doing the converting and
+## how far a dwell has got. When input feels wrong, the answer is on this panel.
+##
+## It installs itself as a child of the window root rather than of a scene, so it
+## survives every scene change and is available during a minigame that is still
+## being written.
+class_name DebugOverlay
+extends CanvasLayer
+
+const OVERLAY_NAME: StringName = &"DebugOverlay"
+const REFRESH_SECONDS: float = 0.1
+
+const COLOUR_PANEL := Color(0.02, 0.03, 0.05, 0.86)
+const COLOUR_TEXT := Color(0.86, 0.91, 0.96)
+const COLOUR_KEY := Color(1.0, 0.824, 0.290)
+const COLOUR_GOOD := Color(0.42, 0.87, 0.52)
+const COLOUR_BAD := Color(0.95, 0.45, 0.42)
+
+## Hotkey, supervisor command, button caption. Only live while the overlay is
+## visible, so they never collide with gameplay keys.
+const BRIDGE_KEYS: Array = [
+	[KEY_F3, &"start", "F3 start"],
+	[KEY_F4, &"stop", "F4 stop"],
+	[KEY_F5, &"restart", "F5 restart"],
+	[KEY_F6, &"toggle_auto_restart", "F6 auto-restart"],
+	[KEY_F7, &"cycle_variant", "F7 variant"],
+	[KEY_F8, &"cycle_mask_size", "F8 mask size"],
+	[KEY_F9, &"toggle_verbose", "F9 verbose"],
+	[KEY_F10, &"toggle_autostart", "F10 launch at startup"],
+]
+const BRIDGE_LOG_LINES: int = 10
+
+var _label: RichTextLabel
+var _panel: PanelContainer
+var _bridge_label: RichTextLabel
+var _refresh_left: float = 0.0
+
+
+## Adds the overlay to the window root if it is not already there.
+static func install(tree: SceneTree) -> CanvasLayer:
+	if tree == null or tree.root == null:
+		return null
+	var existing := tree.root.get_node_or_null(NodePath(String(OVERLAY_NAME)))
+	if existing != null:
+		return existing as CanvasLayer
+	var overlay := DebugOverlay.new()
+	overlay.name = OVERLAY_NAME
+	# Boot calls install from _ready while the root is still attaching the
+	# scene. Add the overlay after that setup completes so F1 is available.
+	tree.root.add_child.call_deferred(overlay)
+	return overlay
+
+
+func _ready() -> void:
+	layer = 100
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	visible = false
+	_build()
+
+
+func _build() -> void:
+	var margin := MarginContainer.new()
+	# A developer tool keeps the engine's plain look. The complete default
+	# theme stops lookups here, so the game theme's beveled buttons and
+	# display font do not leak into these small controls.
+	margin.theme = ThemeDB.get_default_theme()
+	margin.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	margin.add_theme_constant_override("margin_left", 24)
+	margin.add_theme_constant_override("margin_top", 24)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(margin)
+
+	_panel = PanelContainer.new()
+	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = COLOUR_PANEL
+	style.border_color = Color(0.25, 0.30, 0.36)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(6)
+	style.set_content_margin_all(18)
+	_panel.add_theme_stylebox_override("panel", style)
+	margin.add_child(_panel)
+
+	_label = RichTextLabel.new()
+	_label.bbcode_enabled = true
+	_label.fit_content = true
+	_label.scroll_active = false
+	_label.custom_minimum_size = Vector2(640, 0)
+	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_label.add_theme_font_size_override("normal_font_size", 18)
+	_label.add_theme_font_size_override("bold_font_size", 18)
+	_label.add_theme_color_override("default_color", COLOUR_TEXT)
+	_panel.add_child(_label)
+	_build_bridge_panel(style)
+
+
+func _build_bridge_panel(style: StyleBoxFlat) -> void:
+	var margin := MarginContainer.new()
+	margin.theme = ThemeDB.get_default_theme()
+	margin.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	margin.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	margin.add_theme_constant_override("margin_right", 24)
+	margin.add_theme_constant_override("margin_top", 24)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(margin)
+
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", style)
+	margin.add_child(panel)
+
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 10)
+	panel.add_child(column)
+
+	_bridge_label = RichTextLabel.new()
+	_bridge_label.bbcode_enabled = true
+	_bridge_label.fit_content = true
+	_bridge_label.scroll_active = false
+	_bridge_label.custom_minimum_size = Vector2(620, 0)
+	_bridge_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bridge_label.add_theme_font_size_override("normal_font_size", 16)
+	_bridge_label.add_theme_font_size_override("bold_font_size", 16)
+	_bridge_label.add_theme_color_override("default_color", COLOUR_TEXT)
+	column.add_child(_bridge_label)
+
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	column.add_child(grid)
+	for entry: Array in BRIDGE_KEYS:
+		var button := Button.new()
+		button.text = String(entry[2])
+		button.focus_mode = Control.FOCUS_NONE
+		button.add_theme_font_size_override("font_size", 14)
+		button.pressed.connect(run_bridge_command.bind(entry[1]))
+		grid.add_child(button)
+
+
+func _supervisor() -> Node:
+	if not InputManager.has_method("get_bridge_supervisor"):
+		return null
+	return InputManager.get_bridge_supervisor()
+
+
+## Runs one debug command against the bridge supervisor. Returns false when
+## there is no supervisor or the command is unknown.
+func run_bridge_command(command: StringName) -> bool:
+	var supervisor: Variant = _supervisor()
+	if supervisor == null:
+		return false
+	match command:
+		&"start":
+			supervisor.start()
+		&"stop":
+			supervisor.stop()
+		&"restart":
+			supervisor.restart()
+		&"toggle_auto_restart":
+			supervisor.set_auto_restart(not supervisor.auto_restart)
+		&"cycle_variant":
+			supervisor.cycle_variant()
+		&"cycle_mask_size":
+			supervisor.cycle_mask_size()
+		&"toggle_verbose":
+			supervisor.set_verbose(not supervisor.verbose)
+		&"toggle_autostart":
+			supervisor.set_autostart(not supervisor.autostart)
+		_:
+			return false
+	_refresh_left = 0.0
+	return true
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not event.is_pressed() or event.is_echo():
+		return
+	if InputMap.has_action(&"debug_toggle_overlay") and event.is_action_pressed(&"debug_toggle_overlay"):
+		visible = not visible
+		_refresh_left = 0.0
+		get_viewport().set_input_as_handled()
+		return
+	if InputMap.has_action(&"debug_recalibrate") and event.is_action_pressed(&"debug_recalibrate"):
+		SceneManager.open_calibration()
+		get_viewport().set_input_as_handled()
+		return
+	if visible and event is InputEventKey:
+		var key := (event as InputEventKey).keycode
+		for entry: Array in BRIDGE_KEYS:
+			if key == int(entry[0]):
+				run_bridge_command(entry[1])
+				get_viewport().set_input_as_handled()
+				return
+
+
+func _process(delta: float) -> void:
+	if not visible:
+		return
+	_refresh_left -= delta
+	if _refresh_left > 0.0:
+		return
+	_refresh_left = REFRESH_SECONDS
+	_label.text = _compose()
+	_bridge_label.text = compose_bridge()
+
+
+## Text for the bridge panel. Public so tests can read it without rendering.
+func compose_bridge() -> String:
+	var supervisor: Variant = _supervisor()
+	var lines: PackedStringArray = []
+	lines.append("[b]BRIDGE[/b]   [color=#%s]F3..F10 or buttons[/color]" % COLOUR_KEY.to_html(false))
+	lines.append("")
+	if supervisor == null:
+		lines.append(_row("status", "no supervisor"))
+		return "\n".join(lines)
+	var status: Dictionary = supervisor.get_status()
+	var state := String(status["state"])
+	var good := state == "running" or state == "external"
+	var neutral := state == "starting" or state == "probing" or state == "stopping"
+	var colour := COLOUR_GOOD if good else (COLOUR_KEY if neutral else COLOUR_BAD)
+	var state_text := "[color=#%s]%s[/color]" % [colour.to_html(false), state]
+	if float(status["restart_in_s"]) >= 0.0:
+		state_text += "  restart in %.1f s" % float(status["restart_in_s"])
+	elif state == "crashed" or state == "stalled":
+		state_text += "  auto-restart off"
+	lines.append(_row("status", state_text))
+	if not String(status["disabled_reason"]).is_empty():
+		lines.append(_row("why", String(status["disabled_reason"])))
+	var chosen := String(status["variant"])
+	var launched := String(status["launched_variant"])
+	if not launched.is_empty() and launched != chosen:
+		chosen += "  (last launch %s)" % launched
+	lines.append(_row("variant", chosen))
+	lines.append(_row("pid", str(status["pid"]) if int(status["pid"]) > 0 else "none"))
+	var uptime := float(status["uptime_s"])
+	lines.append(_row("uptime", ("%.1f s" % uptime) if uptime >= 0.0 else "-"))
+	lines.append(_row("restarts", "%d  (failures in a row %d)" % [int(status["restart_count"]), int(status["failures"])]))
+	var since := int(status["ms_since_packet"])
+	lines.append(_row("packets/s", "%.1f   last %s" % [
+		float(status["packets_per_s"]), ("%d ms ago" % since) if since >= 0 else "never"]))
+	var error := String(status["last_error"])
+	lines.append(_row("last error", error.replace("[", "[lb]") if not error.is_empty() else "none"))
+	lines.append(_row("settings", "auto-restart %s   startup %s   mask %s   verbose %s" % [
+		_on_off(bool(status["auto_restart"])), _on_off(bool(status["autostart"])),
+		String(status["mask_size"]), _on_off(bool(status["verbose"]))]))
+	if not String(status["exe"]).is_empty():
+		lines.append(_row("exe", String(status["exe"]).get_file()))
+	lines.append("")
+	var captured := bool(status["log_captured"]) or int(status["pid"]) <= 0
+	lines.append("[b]LOG[/b]%s" % ("" if captured else "   [color=#7c8a99]bridge output not captured[/color]"))
+	for line: String in supervisor.get_log_lines(BRIDGE_LOG_LINES):
+		lines.append("[color=#7c8a99]%s[/color]" % line.left(96).replace("[", "[lb]"))
+	return "\n".join(lines)
+
+
+func _on_off(value: bool) -> String:
+	return "on" if value else "off"
+
+
+func _compose() -> String:
+	var profile := AccessibilityManager.get_profile()
+	var raw := InputManager.get_hand_position()
+	var offset := AccessibilityManager.get_calibration_offset()
+	var cursor := InputManager.get_normalized_hand_position()
+	var tracked := InputManager.is_player_tracked()
+	var adapter_reports := InputManager.get_adapter_report()
+
+	var lines: PackedStringArray = []
+	lines.append("[b]INPUT[/b]   [color=#%s]F1 hide   F2 recalibrate[/color]" % COLOUR_KEY.to_html(false))
+	lines.append("")
+
+	lines.append(_row("source", String(InputManager.get_active_source())))
+	lines.append(_row(
+		"player",
+		"[color=#%s]%s[/color]" % [
+			(COLOUR_GOOD if tracked else COLOUR_BAD).to_html(false),
+			"tracked" if tracked else "not tracked",
+		]
+	))
+	lines.append(_row("body id", str(InputManager.get_player_state().body_id)))
+	lines.append(_row("joints", str(InputManager.get_player_state().joints.size())))
+	for entry: Dictionary in adapter_reports:
+		if not bool(entry["active"]):
+			continue
+		var diagnostics := entry["diagnostics"] as Dictionary
+		if diagnostics.has("depth_mask"):
+			lines.append(_row("depth mask", str(diagnostics["depth_mask"])))
+			if diagnostics.has("mask_reject"):
+				lines.append(_row("mask reject", str(diagnostics["mask_reject"])))
+	lines.append("")
+
+	lines.append("[b]POSITION[/b]")
+	lines.append(_row("hand raw m", "x %+.3f  y %+.3f  z %+.3f" % [raw.x, raw.y, raw.z]))
+	lines.append(_row("vs shoulders m", "x %+.3f  y %+.3f" % [offset.x, offset.y]))
+	lines.append(_row("cursor 0..1", "x %.3f  y %.3f" % [cursor.x, cursor.y]))
+	lines.append("")
+
+	lines.append("[b]CALIBRATION[/b]")
+	lines.append(_row(
+		"horizontal",
+		"%+.3f .. %+.3f   span %.3f m" % [
+			profile.left_limit, profile.right_limit, profile.horizontal_span()
+		]
+	))
+	lines.append(_row(
+		"vertical",
+		"%+.3f .. %+.3f   span %.3f m" % [
+			profile.down_limit, profile.up_limit, profile.vertical_span()
+		]
+	))
+	if AccessibilityManager.is_calibrating():
+		lines.append(_row("capturing", "axis %d" % AccessibilityManager.get_calibrating_axis()))
+	lines.append("")
+
+	lines.append("[b]GESTURE[/b]")
+	var owner_id := String(InputManager.get_cursor_owner())
+	lines.append(_row("dwell owner", owner_id if not owner_id.is_empty() else "none"))
+	lines.append(_row(
+		"dwell",
+		"%s  %.0f%%  of %.2fs" % [
+			_bar(InputManager.get_dwell_progress()),
+			InputManager.get_dwell_progress() * 100.0,
+			profile.dwell_duration,
+		]
+	))
+	lines.append(_row("swipe threshold", "%.3f normalized" % profile.swipe_threshold))
+	lines.append(_row("smoothing", "%.2f" % profile.input_smoothing))
+	lines.append(_row("dead zone", "%.3f" % profile.dead_zone))
+	lines.append("")
+
+	lines.append("[b]DEVICE[/b]")
+	var info := InputManager.get_device_info()
+	if info.is_empty():
+		lines.append(_row("info", "nothing announced"))
+	else:
+		for key: Variant in info:
+			lines.append(_row(str(key), _format(info[key])))
+	lines.append("")
+
+	lines.append("[b]ADAPTERS[/b]")
+	for entry: Dictionary in adapter_reports:
+		var marker := "*" if bool(entry["active"]) else " "
+		var available := bool(entry["available"])
+		lines.append("%s [color=#%s]%-16s[/color] p%-4d %s" % [
+			marker,
+			(COLOUR_GOOD if available else COLOUR_BAD).to_html(false),
+			String(entry["source_id"]),
+			int(entry["priority"]),
+			"available" if available else "idle",
+		])
+		var diagnostics := entry["diagnostics"] as Dictionary
+		for key: Variant in diagnostics:
+			lines.append("      [color=#7c8a99]%s[/color] %s" % [str(key), _format(diagnostics[key])])
+
+	lines.append("")
+	lines.append("[b]SESSION[/b]")
+	lines.append(_row("rounds played", str(GameManager.get_rounds_played())))
+	lines.append(_row("last score", str(GameManager.get_last_score())))
+	lines.append(_row("best score", str(GameManager.get_best_score())))
+	lines.append(_row("fps", str(int(Engine.get_frames_per_second()))))
+
+	return "\n".join(lines)
+
+
+func _row(key: String, value: String) -> String:
+	return "[color=#7c8a99]%-16s[/color] %s" % [key, value]
+
+
+func _bar(value: float) -> String:
+	var filled := int(round(clampf(value, 0.0, 1.0) * 16.0))
+	return "[%s%s]" % ["#".repeat(filled), ".".repeat(16 - filled)]
+
+
+func _format(value: Variant) -> String:
+	match typeof(value):
+		TYPE_FLOAT:
+			return "%.3f" % float(value)
+		TYPE_VECTOR2:
+			var v := value as Vector2
+			return "%.3f, %.3f" % [v.x, v.y]
+		TYPE_ARRAY:
+			return str(value)
+		_:
+			return str(value)

@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dv6rrax2t0yd7"
-path="res://.godot/imported/phase3_water.png-1ba221d9a898818cb4ac54266a58bede.ctex"
+path="res://.godot/imported/phase3_water.png-69d5a6ccb948ea45ec92d9eb2902227a.ctex"
 metadata={
 "vram_texture": false
 }
@@ -11,7 +11,7 @@ metadata={
 [deps]
 
 source_file="res://assets/salvar_e_descartar/phase3_water.png"
-dest_files=["res://.godot/imported/phase3_water.png-1ba221d9a898818cb4ac54266a58bede.ctex"]
+dest_files=["res://.godot/imported/phase3_water.png-69d5a6ccb948ea45ec92d9eb2902227a.ctex"]
 
 [params]
 

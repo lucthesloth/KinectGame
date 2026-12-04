@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bl7wdovrnrlrs"
-path="res://.godot/imported/phase3_hydro_plant.png-78f87508f2bab643577adcbf4ad8783c.ctex"
+path="res://.godot/imported/phase3_hydro_plant.png-706b9cdb445c62b2456fdc6fd20ed855.ctex"
 metadata={
 "vram_texture": false
 }
@@ -11,7 +11,7 @@ metadata={
 [deps]
 
 source_file="res://assets/salvar_e_descartar/phase3_hydro_plant.png"
-dest_files=["res://.godot/imported/phase3_hydro_plant.png-78f87508f2bab643577adcbf4ad8783c.ctex"]
+dest_files=["res://.godot/imported/phase3_hydro_plant.png-706b9cdb445c62b2456fdc6fd20ed855.ctex"]
 
 [params]
 

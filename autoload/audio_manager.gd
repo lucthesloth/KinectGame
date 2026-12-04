@@ -238,6 +238,14 @@ func play_instruction(id: StringName) -> void:
 	_pump_narration()
 
 
+## Speaks a short localized line assembled at runtime, such as an item name and its destination.
+func speak_text(text: String, language: String) -> void:
+	if text.strip_edges().is_empty() or not _narration_enabled or not _tts_ready:
+		return
+	stop_instruction()
+	_speak_tts(text, language)
+
+
 ## Pass vary for a sound that repeats fast, so a run of them does not sound like one sample looping.
 func play_sfx(id: StringName, vary: bool = false) -> void:
 	if String(id).is_empty():

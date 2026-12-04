@@ -363,7 +363,19 @@
       "phase_3_hint": "Pegue a água e leve às usinas hidrelétricas para gerar energia limpa. Descarte o lixo nuclear.",
       "phase_1_emphasis": "Eólicas|Vento|Energia limpa",
       "phase_2_emphasis": "Painéis solares|Sol|Energia limpa",
-      "phase_3_emphasis": "Usinas hidrelétricas|Água|Energia limpa"
+      "phase_3_emphasis": "Usinas hidrelétricas|Água|Energia limpa",
+      "good_item_phase_1": "vento",
+      "bad_item_phase_1": "carvão",
+      "good_item_phase_2": "Sol",
+      "bad_item_phase_2": "petróleo",
+      "good_item_phase_3": "água",
+      "bad_item_phase_3": "lixo nuclear",
+      "captured_instruction": "Você pegou %s. Leve para %s.",
+      "retry_instruction": "Tente de novo. Leve para %s.",
+      "direction_up": "cima",
+      "direction_down": "baixo",
+      "correct_feedback": "Muito bem!",
+      "error_feedback": "Incorreto. Um erro."
     }
   }
 }

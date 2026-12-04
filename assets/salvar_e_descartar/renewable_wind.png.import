@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bvr5efspun4oo"
-path="res://.godot/imported/renewable_wind.png-b27e54437904d22a25e68d5b36b1a709.ctex"
+path="res://.godot/imported/renewable_wind.png-c000724a94254c7efe1e185b932ccc87.ctex"
 metadata={
 "vram_texture": false
 }
@@ -11,7 +11,7 @@ metadata={
 [deps]
 
 source_file="res://assets/salvar_e_descartar/renewable_wind.png"
-dest_files=["res://.godot/imported/renewable_wind.png-b27e54437904d22a25e68d5b36b1a709.ctex"]
+dest_files=["res://.godot/imported/renewable_wind.png-c000724a94254c7efe1e185b932ccc87.ctex"]
 
 [params]
 

@@ -368,7 +368,19 @@
       "phase_3_hint": "Nimm das Wasser und bringe es zu den Wasserkraftwerken, um saubere Energie zu erzeugen. Entsorge den Atommüll.",
       "phase_1_emphasis": "Windrädern|Windräder|Wind|Saubere Energie",
       "phase_2_emphasis": "Solarzellen|Sonne|Saubere Energie",
-      "phase_3_emphasis": "Wasserkraftwerken|Wasserkraftwerke|Wasser|Saubere Energie"
+      "phase_3_emphasis": "Wasserkraftwerken|Wasserkraftwerke|Wasser|Saubere Energie",
+      "good_item_phase_1": "Wind",
+      "bad_item_phase_1": "Kohle",
+      "good_item_phase_2": "Sonne",
+      "bad_item_phase_2": "Erdöl",
+      "good_item_phase_3": "Wasser",
+      "bad_item_phase_3": "Atommüll",
+      "captured_instruction": "Du hast %s genommen. Bringe es nach %s.",
+      "retry_instruction": "Versuche es noch einmal. Bringe es nach %s.",
+      "direction_up": "oben",
+      "direction_down": "unten",
+      "correct_feedback": "Sehr gut!",
+      "error_feedback": "Falsch. Ein Fehler."
     }
   }
 }

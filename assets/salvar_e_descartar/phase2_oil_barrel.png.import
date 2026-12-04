@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://gjnwahclfv4c"
-path="res://.godot/imported/phase2_oil_barrel.png-094efbd9e0a22048b235a4bcdfae1cef.ctex"
+path="res://.godot/imported/phase2_oil_barrel.png-31e6c23563395dee30cbaa8ba319659f.ctex"
 metadata={
 "vram_texture": false
 }
@@ -11,7 +11,7 @@ metadata={
 [deps]
 
 source_file="res://assets/salvar_e_descartar/phase2_oil_barrel.png"
-dest_files=["res://.godot/imported/phase2_oil_barrel.png-094efbd9e0a22048b235a4bcdfae1cef.ctex"]
+dest_files=["res://.godot/imported/phase2_oil_barrel.png-31e6c23563395dee30cbaa8ba319659f.ctex"]
 
 [params]
 

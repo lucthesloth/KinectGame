@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cu7yruqiknrlx"
-path="res://.godot/imported/coal.png-e0d13b27147862135b119f2c811c417b.ctex"
+path="res://.godot/imported/coal.png-3272add6a4a0a01592b828c600a85463.ctex"
 metadata={
 "vram_texture": false
 }
@@ -11,7 +11,7 @@ metadata={
 [deps]
 
 source_file="res://assets/salvar_e_descartar/coal.png"
-dest_files=["res://.godot/imported/coal.png-e0d13b27147862135b119f2c811c417b.ctex"]
+dest_files=["res://.godot/imported/coal.png-3272add6a4a0a01592b828c600a85463.ctex"]
 
 [params]
 

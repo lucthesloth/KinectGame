@@ -2,11 +2,7 @@
 extends Control
 
 const MINIGAME_ID := &"salvar_e_descartar"
-const ORB_SHADER := preload("res://minigames/common/shaders/energy_orb.gdshader")
-const PHASE_ONE_BACKGROUND := preload("res://assets/salvar_e_descartar/backgrounds/origbig.png")
-const PHASE_TWO_BACKGROUND := preload("res://assets/salvar_e_descartar/backgrounds/salvar_e_descartar_phase2_background.png")
-const PHASE_THREE_BACKGROUND := preload("res://assets/salvar_e_descartar/backgrounds/origbig_water.png")
-const BACKGROUND_TILE_PX := 620.0
+const GAME_BACKGROUND_COLOR := Color("e6edf2")
 const TRASH_ICON := preload("res://assets/salvar_e_descartar/renewable_trash.png")
 const WIND_ICON := preload("res://assets/salvar_e_descartar/renewable_wind.png")
 const WIND_ENERGY_ICON := preload("res://assets/salvar_e_descartar/wind_energy.png")
@@ -55,14 +51,27 @@ const TEXT_KEYS := {
 	"phase_1_emphasis": "ui.salvar_e_descartar.phase_1_emphasis",
 	"phase_2_emphasis": "ui.salvar_e_descartar.phase_2_emphasis",
 	"phase_3_emphasis": "ui.salvar_e_descartar.phase_3_emphasis",
+	"good_item_phase_1": "ui.salvar_e_descartar.good_item_phase_1",
+	"bad_item_phase_1": "ui.salvar_e_descartar.bad_item_phase_1",
+	"good_item_phase_2": "ui.salvar_e_descartar.good_item_phase_2",
+	"bad_item_phase_2": "ui.salvar_e_descartar.bad_item_phase_2",
+	"good_item_phase_3": "ui.salvar_e_descartar.good_item_phase_3",
+	"bad_item_phase_3": "ui.salvar_e_descartar.bad_item_phase_3",
+	"captured_instruction": "ui.salvar_e_descartar.captured_instruction",
+	"retry_instruction": "ui.salvar_e_descartar.retry_instruction",
+	"direction_up": "ui.salvar_e_descartar.direction_up",
+	"direction_down": "ui.salvar_e_descartar.direction_down",
+	"correct_feedback": "ui.salvar_e_descartar.correct_feedback",
+	"error_feedback": "ui.salvar_e_descartar.error_feedback",
 }
 const TEXT_ON_DARK := Color("dce6f2")
 const GRAB_HOLD_SECONDS := 1.25
 const ENERGY_ITEM_COUNT := 6
-const ORB_BODY := 0.7
-const ORB_REACH := 1.0 / ORB_BODY
-const ORB_CLEAN_GLOW := Color("3f9dff")
+const ENERGY_ITEM_SCALE := 1.5
+const DESTINATION_ITEM_SIZE_RATIO := 1.15
+const GOOD_ZONE_COLOR := Color("36b86a")
 const ORB_BAD_GLOW := Color("ff8a2a")
+const PAUSE_SIZE := 168.0
 
 var _playing := false
 var _energy_items: Array[Dictionary] = []
@@ -89,7 +98,6 @@ var _discard_zone: PanelContainer
 var _use_zone: PanelContainer
 var _discard_zone_label: Label
 var _use_zone_label: Label
-var _orb_layer: Control
 var _stage_container: SubViewportContainer
 var _stage_view: SubViewport
 var _stage_camera: Camera3D
@@ -110,7 +118,8 @@ var _pause_button: Button
 var _paused := false
 var _hint_label: RichTextLabel
 var _hint_backing: Panel
-var _progress_row: HBoxContainer
+var _feedback_tween: Tween
+var _progress_row: VBoxContainer
 var _progress_bar: ProgressBar
 var _game_cursor: DwellMarker
 var _result_overlay: Control
@@ -124,7 +133,6 @@ func _ready() -> void:
 	_build_stage()
 	_build_destination_ui()
 	_show_menu()
-	UTFKctAccessibilityManager.profile_changed.connect(_update_orb_motion)
 	LocalizationManager.locale_changed.connect(_on_locale_changed)
 	resized.connect(_on_resized)
 	_on_resized()
@@ -163,6 +171,7 @@ func _process(delta: float) -> void:
 					_grabbed_item = _grab_candidate
 					_grab_candidate = {}
 					_grab_hold = 0.0
+					_on_item_grabbed(_grabbed_item)
 	else:
 		_grab_candidate = {}
 		_grab_hold = 0.0
@@ -198,11 +207,6 @@ func _read_cursor() -> void:
 
 
 func _build_stage() -> void:
-	_orb_layer = Control.new()
-	_orb_layer.name = "EnergyOrbs"
-	_orb_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_orb_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_orb_layer)
 	_stage_container = SubViewportContainer.new()
 	_stage_container.name = "FarmPhaseViewport"
 	_stage_container.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -251,8 +255,6 @@ func _build_stage() -> void:
 
 
 func _build_phase_one_destinations() -> void:
-	_discard_points = _evenly_spaced_destination_points(0.075)
-	_windmill_points = _evenly_spaced_destination_points(0.925)
 	for index in range(DESTINATION_PROP_COUNT):
 		var trash := _make_icon_sprite(TRASH_ICON)
 		trash.name = "DiscardHopper_%d" % index
@@ -315,6 +317,7 @@ func _apply_phase_destination_images(phase_number: int) -> void:
 	for prop in _windmill_props:
 		var good_sprite := prop as Sprite3D
 		good_sprite.texture = _good_area_icon(phase_number)
+	_layout_phase_one_destinations()
 
 
 func _clear_classification_feedback() -> void:
@@ -329,10 +332,6 @@ func _clear_classification_feedback() -> void:
 	for index in range(DESTINATION_PROP_COUNT):
 		_discard_pair_slots.append({})
 		_use_pair_slots.append({})
-	for prop in _discard_props:
-		prop.scale = Vector3.ONE
-	for prop in _windmill_props:
-		prop.scale = Vector3.ONE
 	_layout_phase_one_destinations()
 
 
@@ -347,32 +346,24 @@ func _show_classification_pair(item_visual: Node3D, to_use_area: bool, was_corre
 		_discard_result_count += 1
 	var slot_index := area_count % DESTINATION_PROP_COUNT
 	var centre := _screen_to_world(points[slot_index] * size)
-	var pair: Dictionary
-	if area_count < DESTINATION_PROP_COUNT:
-		pair = {
-			"target": props[slot_index] as Sprite3D,
-			"item": item_visual,
-			"marker": _make_classification_marker(was_correct),
-		}
-		_stage_props.add_child(pair["marker"])
-		_position_classification_pair(pair, centre, 0.0, 1.0)
-		pair_slots[slot_index] = pair
-		_classification_feedback.append(item_visual)
-		_classification_feedback.append(pair["marker"])
-	else:
-		var first_pair: Dictionary = pair_slots[slot_index]
-		_position_classification_pair(first_pair, centre, -0.44, 0.58)
-		var target_sprite := _make_icon_sprite(
-			_good_area_icon(_current_phase) if to_use_area else _bad_area_icon(_current_phase))
-		var marker := _make_classification_marker(was_correct)
-		_stage_props.add_child(target_sprite)
-		_stage_props.add_child(marker)
-		pair = {"target": target_sprite, "item": item_visual, "marker": marker}
-		_position_classification_pair(pair, centre, 0.44, 0.58)
-		_classification_feedback.append(target_sprite)
-		_classification_feedback.append(item_visual)
-		_classification_feedback.append(marker)
-		pair_slots[slot_index] = pair
+	if area_count >= DESTINATION_PROP_COUNT:
+		var previous: Dictionary = pair_slots[slot_index]
+		for key: String in ["item", "marker"]:
+			var old_node := previous.get(key) as Node3D
+			if old_node != null and is_instance_valid(old_node):
+				_classification_feedback.erase(old_node)
+				old_node.queue_free()
+	var marker := _make_classification_marker(was_correct)
+	_stage_props.add_child(marker)
+	var pair := {
+		"target": props[slot_index] as Sprite3D,
+		"item": item_visual,
+		"marker": marker,
+	}
+	_position_classification_pair(pair, centre)
+	pair_slots[slot_index] = pair
+	_classification_feedback.append(item_visual)
+	_classification_feedback.append(marker)
 
 
 func _make_classification_marker(was_correct: bool) -> Sprite3D:
@@ -381,55 +372,63 @@ func _make_classification_marker(was_correct: bool) -> Sprite3D:
 	return marker
 
 
-func _position_classification_pair(pair: Dictionary, centre: Vector3,
-		pair_offset: float, icon_scale: float) -> void:
+func _position_classification_pair(pair: Dictionary, centre: Vector3) -> void:
 	var target_sprite := pair["target"] as Sprite3D
-	var item_sprite := pair["item"] as Node3D
+	var item_sprite := pair["item"] as Sprite3D
 	var marker := pair["marker"] as Sprite3D
-	var image_gap := 0.06
-	var half_separation := icon_scale * 0.5 + image_gap * 0.5
-	target_sprite.scale = Vector3.ONE * icon_scale
-	target_sprite.position = centre + Vector3(pair_offset + half_separation, 0.0, 1.0)
-	item_sprite.scale = Vector3.ONE * icon_scale
-	item_sprite.position = centre + Vector3(pair_offset - half_separation, 0.0, 1.1)
-	var marker_scale := icon_scale * 2.5
-	marker.scale = Vector3.ONE * marker_scale
-	marker.position = centre + Vector3(pair_offset, 0.22, 1.3)
-
-
-func _evenly_spaced_destination_points(horizontal_centre: float) -> Array[Vector2]:
-	var points: Array[Vector2] = []
-	for index in range(DESTINATION_PROP_COUNT):
-		var vertical_fraction := (float(index) + 0.5) / float(DESTINATION_PROP_COUNT)
-		var y := lerpf(0.10, 0.90, vertical_fraction)
-		points.append(Vector2(horizontal_centre, y))
-	return points
+	var gap := 0.08
+	var item_half_width := item_sprite.texture.get_size().x * item_sprite.pixel_size * item_sprite.scale.x * 0.5
+	var target_half_width := target_sprite.texture.get_size().x * target_sprite.pixel_size * target_sprite.scale.x * 0.5
+	var half_separation := (item_half_width + target_half_width + gap) * 0.5
+	target_sprite.position = centre + Vector3(half_separation, 0.0, 1.0)
+	item_sprite.position = centre + Vector3(-half_separation, 0.0, 1.1)
+	marker.scale = Vector3.ONE * 0.8
+	marker.position = centre + Vector3(0.0, 0.28, 1.3)
 
 
 func _layout_phase_one_destinations() -> void:
+	var band_height := _destination_band_height()
+	var target_x_fractions := [0.34, 0.50, 0.64] if size.x < 900.0 else [0.32, 0.51, 0.70]
+	var icon_half_height := _destination_icon_half_height(_current_phase)
+	var good_y := minf(maxf(band_height * 0.72, 72.0 + icon_half_height + 8.0),
+		band_height - icon_half_height - 8.0)
+	_discard_points.clear()
+	_windmill_points.clear()
+	for x_fraction: float in target_x_fractions:
+		_discard_points.append(Vector2(x_fraction, 1.0 - band_height * 0.5 / maxf(size.y, 1.0)))
+		_windmill_points.append(Vector2(x_fraction, good_y / maxf(size.y, 1.0)))
 	for index in range(_discard_props.size()):
 		var trash := _discard_props[index]
 		trash.position = _screen_to_world(_discard_points[index] * size)
 		trash.position.z = -1.5
+		trash.scale = Vector3.ONE * _destination_icon_scale(_current_phase, false)
 	for index in range(_windmill_props.size()):
 		var windmill := _windmill_props[index]
 		windmill.position = _screen_to_world(_windmill_points[index] * size)
 		windmill.position.z = -1.5
+		windmill.scale = Vector3.ONE * _destination_icon_scale(_current_phase, true)
+	for index in range(DESTINATION_PROP_COUNT):
+		if index < _use_pair_slots.size() and not _use_pair_slots[index].is_empty():
+			_position_classification_pair(_use_pair_slots[index],
+				_screen_to_world(_windmill_points[index] * size))
+		if index < _discard_pair_slots.size() and not _discard_pair_slots[index].is_empty():
+			_position_classification_pair(_discard_pair_slots[index],
+				_screen_to_world(_discard_points[index] * size))
 
 
 func _build_destination_ui() -> void:
 	_discard_zone = _make_zone(ORB_BAD_GLOW)
 	_discard_zone.name = "DiscardZone"
-	_set_zone_anchors(_discard_zone, 0.0, 0.15)
+	_set_zone_anchors(_discard_zone, false)
 	_discard_zone.visible = false
 	add_child(_discard_zone)
-	_discard_zone_label = _make_zone_label(_t("bad_energy").to_upper(), 0.0, 0.15, Color("f8f9fa"))
-	_use_zone = _make_zone(ORB_CLEAN_GLOW)
+	_discard_zone_label = _make_zone_label(_t("bad_energy").to_upper(), 0.02, 0.25, Color("152331"))
+	_use_zone = _make_zone(GOOD_ZONE_COLOR)
 	_use_zone.name = "UseZone"
-	_set_zone_anchors(_use_zone, 0.85, 1.0)
+	_set_zone_anchors(_use_zone, true)
 	_use_zone.visible = false
 	add_child(_use_zone)
-	_use_zone_label = _make_zone_label(_t("good_energy").to_upper(), 0.85, 1.0, Color("f8f9fa"))
+	_use_zone_label = _make_zone_label(_t("good_energy").to_upper(), 0.02, 0.25, Color("152331"))
 	_build_progress_ui()
 	_hint_backing = Panel.new()
 	_hint_backing.name = "HintBacking"
@@ -456,37 +455,14 @@ func _build_destination_ui() -> void:
 	_pause_button.expand_icon = true
 	_pause_button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_pause_button.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	_pause_button.add_theme_font_size_override("font_size", 28)
 	_pause_button.focus_mode = Control.FOCUS_ALL
 	_pause_button.mouse_filter = Control.MOUSE_FILTER_STOP
 	_pause_button.text = _t("pause").to_upper()
-	var pause_normal := StyleBoxFlat.new()
-	pause_normal.bg_color = Color("1c4057")
-	pause_normal.border_color = Color("28617b")
-	pause_normal.set_border_width_all(3)
-	pause_normal.set_corner_radius_all(12)
-	pause_normal.set_content_margin_all(1)
-	_pause_button.add_theme_stylebox_override("normal", pause_normal)
-	var pause_hover := pause_normal.duplicate() as StyleBoxFlat
-	pause_hover.bg_color = Color("265571")
-	_pause_button.add_theme_stylebox_override("hover", pause_hover)
-	var pause_pressed := pause_normal.duplicate() as StyleBoxFlat
-	pause_pressed.bg_color = Color("142f42")
-	_pause_button.add_theme_stylebox_override("pressed", pause_pressed)
-	var pause_focus := pause_normal.duplicate() as StyleBoxFlat
-	pause_focus.border_color = Color("ffd447")
-	_pause_button.add_theme_stylebox_override("focus", pause_focus)
-	# The theme's button ink is dark; this button keeps its own dark fill.
-	for ink: StringName in [&"font_color", &"font_hover_color", &"font_pressed_color", &"font_focus_color",
-			&"icon_normal_color", &"icon_hover_color", &"icon_pressed_color", &"icon_focus_color"]:
-		_pause_button.add_theme_color_override(ink, TEXT_ON_DARK)
+	_pause_button.tooltip_text = _t("pause")
 	_pause_button.pressed.connect(_toggle_pause)
 	ExtendedTime.tag(_pause_button)
 	var pause_bar := _dwell_bar()
-	pause_bar.offset_left = 10.0
-	pause_bar.offset_right = -10.0
-	pause_bar.offset_top = -12.0
-	pause_bar.offset_bottom = -5.0
-	pause_bar.visible = false
 	_pause_button.add_child(pause_bar)
 	_pause_button.visible = false
 	add_child(_pause_button)
@@ -521,16 +497,17 @@ func _build_destination_ui() -> void:
 
 
 func _build_progress_ui() -> void:
-	_progress_row = HBoxContainer.new()
+	_progress_row = VBoxContainer.new()
 	_progress_row.name = "GameProgress"
-	_progress_row.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_progress_row.anchor_left = 0.5
-	_progress_row.anchor_right = 0.5
-	_progress_row.offset_left = -176.0
-	_progress_row.offset_top = 24.0
-	_progress_row.offset_right = 176.0
-	_progress_row.offset_bottom = 72.0
-	_progress_row.add_theme_constant_override("separation", 14)
+	_progress_row.anchor_left = 1.0
+	_progress_row.anchor_right = 1.0
+	_progress_row.anchor_top = 0.5
+	_progress_row.anchor_bottom = 0.5
+	_progress_row.offset_left = -76.0
+	_progress_row.offset_top = -130.0
+	_progress_row.offset_right = -20.0
+	_progress_row.offset_bottom = 130.0
+	_progress_row.add_theme_constant_override("separation", 8)
 	_progress_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_progress_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_progress_row.visible = false
@@ -549,8 +526,9 @@ func _build_progress_ui() -> void:
 	_progress_bar.step = 1.0
 	_progress_bar.value = 0.0
 	_progress_bar.show_percentage = false
-	_progress_bar.custom_minimum_size = Vector2(270.0, 28.0)
-	_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_progress_bar.fill_mode = ProgressBar.FILL_BOTTOM_TO_TOP
+	_progress_bar.custom_minimum_size = Vector2(34.0, 180.0)
+	_progress_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_progress_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var track := StyleBoxFlat.new()
 	track.bg_color = Color(0.10, 0.14, 0.19, 0.78)
@@ -568,8 +546,8 @@ func _make_zone(accent: Color) -> PanelContainer:
 	zone.theme_type_variation = &"Card"
 	zone.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(accent.r, accent.g, accent.b, 0.30)
-	style.border_color = Color(accent.r, accent.g, accent.b, 0.30)
+	style.bg_color = Color(accent.r, accent.g, accent.b, 0.24)
+	style.border_color = Color(accent.r, accent.g, accent.b, 0.92)
 	style.set_border_width_all(8)
 	style.set_corner_radius_all(26)
 	style.set_content_margin_all(24)
@@ -579,10 +557,12 @@ func _make_zone(accent: Color) -> PanelContainer:
 
 func _make_zone_label(text: String, left: float, right: float, color: Color) -> Label:
 	var label := Label.new()
-	label.text = text
-	label.theme_type_variation = &"HeadingLabel"
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.text = _format_zone_label_text(text)
+	label.theme_type_variation = &"ScoreLabel"
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.clip_text = false
 	label.add_theme_color_override("font_color", color)
 	label.anchor_left = left
 	label.anchor_right = right
@@ -598,6 +578,13 @@ func _make_zone_label(text: String, left: float, right: float, color: Color) -> 
 	return label
 
 
+func _format_zone_label_text(text: String) -> String:
+	var separator := text.find(" ")
+	if separator < 0:
+		return text
+	return text.substr(0, separator) + "\n" + text.substr(separator + 1)
+
+
 func _make_text_backing() -> PanelContainer:
 	var backing := PanelContainer.new()
 	var style := StyleBoxFlat.new()
@@ -608,15 +595,67 @@ func _make_text_backing() -> PanelContainer:
 	return backing
 
 
-func _set_zone_anchors(zone: Control, left: float, right: float) -> void:
-	zone.anchor_left = left
-	zone.anchor_top = 0.0
-	zone.anchor_right = right
-	zone.anchor_bottom = 1.0
+func _destination_band_height() -> float:
+	return clampf(size.y * 0.24, 136.0, 220.0)
+
+
+func _destination_icon_scale(phase_number: int, is_good: bool) -> float:
+	var area_icon := _good_area_icon(phase_number) if is_good else _bad_area_icon(phase_number)
+	var item_icon := _good_object_icon(phase_number) if is_good else _bad_object_icon(phase_number)
+	return item_icon.get_size().x * ENERGY_ITEM_SCALE * DESTINATION_ITEM_SIZE_RATIO / maxf(area_icon.get_size().x, 1.0)
+
+
+func _destination_icon_half_height(phase_number: int) -> float:
+	var good_half := (_good_area_icon(phase_number).get_size().y
+		* _destination_icon_scale(phase_number, true) * size.x / 16384.0)
+	var bad_half := (_bad_area_icon(phase_number).get_size().y
+		* _destination_icon_scale(phase_number, false) * size.x / 16384.0)
+	return maxf(good_half, bad_half)
+
+
+func _set_zone_anchors(zone: Control, is_top: bool) -> void:
+	var band_height := _destination_band_height()
+	zone.anchor_left = 0.0
+	zone.anchor_right = 1.0
 	zone.offset_left = 0.0
-	zone.offset_top = 0.0
 	zone.offset_right = 0.0
-	zone.offset_bottom = 0.0
+	if is_top:
+		zone.anchor_top = 0.0
+		zone.anchor_bottom = 0.0
+		zone.offset_top = 0.0
+		zone.offset_bottom = band_height
+	else:
+		zone.anchor_top = 1.0
+		zone.anchor_bottom = 1.0
+		zone.offset_top = -band_height
+		zone.offset_bottom = 0.0
+
+
+func _layout_destination_ui() -> void:
+	if _discard_zone == null or _use_zone == null:
+		return
+	var band_height := _destination_band_height()
+	_set_zone_anchors(_use_zone, true)
+	_set_zone_anchors(_discard_zone, false)
+	_layout_zone_label(_use_zone_label, true, band_height)
+	_layout_zone_label(_discard_zone_label, false, band_height)
+
+
+func _layout_zone_label(label: Label, is_top: bool, band_height: float) -> void:
+	if label == null:
+		return
+	label.anchor_left = 0.0
+	label.anchor_right = 0.30
+	label.offset_left = 16.0
+	label.offset_right = -12.0
+	label.anchor_top = 0.0 if is_top else 1.0
+	label.anchor_bottom = label.anchor_top
+	if is_top:
+		label.offset_top = band_height * 0.14
+		label.offset_bottom = band_height * 0.86
+	else:
+		label.offset_top = -band_height * 0.86
+		label.offset_bottom = -band_height * 0.14
 
 
 func _show_menu() -> void:
@@ -734,10 +773,8 @@ func _start_game() -> void:
 	_discard_zone_label.visible = true
 	_use_zone_label.visible = true
 	_progress_row.visible = true
-	_hint_backing.visible = true
-	_hint_label.visible = true
-	_refresh_hint()
-	_narrate_phase_hint()
+	_hint_backing.visible = false
+	_hint_label.visible = false
 	_drop_overlay()
 	_dwell_button = null
 	_dwell_blocked = null
@@ -912,15 +949,19 @@ func _make_phase_action(icon_file: String, caption: String, primary: bool,
 
 func _spawn_energy_items() -> void:
 	var spawn_points: Array[Vector2] = []
-	var min_spacing := minf(size.x * 0.14, size.y * 0.24)
-	for _index in range(ENERGY_ITEM_COUNT):
+	var safe_rect := _energy_item_spawn_rect()
+	var half_size := _energy_item_half_screen_size(_current_phase)
+	var minimum_spacing := maxf(minf(size.x * 0.12, size.y * 0.20),
+		maxf(half_size.x, half_size.y) * 1.6)
+	while spawn_points.size() < ENERGY_ITEM_COUNT:
 		var found_spot := false
 		for _attempt in range(180):
-			var candidate := Vector2(_rng.randf_range(0.21, 0.79) * size.x,
-				_rng.randf_range(0.20, 0.80) * size.y)
+			var candidate := Vector2(
+				_rng.randf_range(safe_rect.position.x, safe_rect.end.x),
+				_rng.randf_range(safe_rect.position.y, safe_rect.end.y))
 			var clear := true
 			for existing: Vector2 in spawn_points:
-				if candidate.distance_to(existing) < min_spacing:
+				if candidate.distance_to(existing) < minimum_spacing:
 					clear = false
 					break
 			if clear:
@@ -928,13 +969,7 @@ func _spawn_energy_items() -> void:
 				found_spot = true
 				break
 		if not found_spot:
-			# Six spaced fallback slots keep the layout readable at very small windows.
-			var fallback := [
-				Vector2(0.25, 0.30), Vector2(0.50, 0.30), Vector2(0.75, 0.30),
-				Vector2(0.25, 0.70), Vector2(0.50, 0.70), Vector2(0.75, 0.70),
-			]
-			var fraction: Vector2 = fallback[spawn_points.size()]
-			spawn_points.append(Vector2(fraction.x * size.x, fraction.y * size.y))
+			minimum_spacing *= 0.8
 	spawn_points.shuffle()
 	var types: Array[bool] = [false, false, false, true, true, true]
 	types.shuffle()
@@ -942,47 +977,51 @@ func _spawn_energy_items() -> void:
 		var is_good := types[index]
 		var visual := _make_icon_sprite(
 			_good_object_icon(_current_phase) if is_good else _bad_object_icon(_current_phase))
+		visual.scale = Vector3.ONE * ENERGY_ITEM_SCALE
 		visual.name = ("GoodEnergy_%d" if is_good else "BadEnergy_%d") % index
 		visual.position = _screen_to_world(spawn_points[index])
 		visual.visible = true
 		_actors.add_child(visual)
-		var orb := _make_energy_orb(index, is_good)
 		var item := {
 			"visual": visual,
-			"orb": orb,
 			"good": is_good,
 			"screen_rect": Rect2(),
 			"normalized": Vector2(spawn_points[index].x / size.x, spawn_points[index].y / size.y),
+			"origin": Vector2(spawn_points[index].x / size.x, spawn_points[index].y / size.y),
 		}
 		_energy_items.append(item)
 		_update_item_rect(item)
 
 
-func _make_energy_orb(index: int, is_good: bool) -> ColorRect:
-	var orb := ColorRect.new()
-	orb.name = "EnergyOrb_%d" % index
-	orb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var material := ShaderMaterial.new()
-	material.shader = ORB_SHADER
-	material.set_shader_parameter(&"glow_color", ORB_CLEAN_GLOW if is_good else ORB_BAD_GLOW)
-	material.set_shader_parameter(&"body", ORB_BODY)
-	material.set_shader_parameter(&"body_opacity", 0.5)
-	material.set_shader_parameter(&"pulse_amount",
-		0.0 if UTFKctAccessibilityManager.is_reduced_motion() else 0.05)
-	material.set_shader_parameter(&"phase", _rng.randf_range(0.0, TAU))
-	orb.material = material
-	_orb_layer.add_child(orb)
-	return orb
+func _energy_item_spawn_rect() -> Rect2:
+	var half_size := _energy_item_half_screen_size(_current_phase)
+	var left := maxf(size.x * 0.20, half_size.x + 12.0)
+	var right := minf(size.x * 0.80, size.x - 76.0 - half_size.x - 12.0)
+	var top := maxf(_destination_band_height() + half_size.y + 16.0, size.y * 0.42)
+	var bottom := size.y - _destination_band_height() - half_size.y - 12.0
+	if right < left:
+		left = size.x * 0.5
+		right = left
+	if bottom < top:
+		top = size.y * 0.5
+		bottom = top
+	return Rect2(Vector2(left, top), Vector2(right - left, bottom - top))
+
+
+func _energy_item_half_screen_size(phase_number: int) -> Vector2:
+	var half_size := Vector2.ZERO
+	for texture: Texture2D in [_good_object_icon(phase_number), _bad_object_icon(phase_number)]:
+		var world_size := texture.get_size() * (ENERGY_ITEM_SCALE / 512.0)
+		half_size.x = maxf(half_size.x, world_size.x * size.x / 32.0)
+		half_size.y = maxf(half_size.y, world_size.y * size.x / 32.0)
+	return half_size + Vector2(10.0, 10.0)
 
 
 func _clear_energy_items() -> void:
 	for item: Dictionary in _energy_items:
 		var visual := item.get("visual") as Node3D
-		var orb := item.get("orb") as ColorRect
 		if visual != null and is_instance_valid(visual):
 			visual.queue_free()
-		if orb != null and is_instance_valid(orb):
-			orb.queue_free()
 	_energy_items.clear()
 	_grabbed_item = {}
 	_grab_candidate = {}
@@ -1109,8 +1148,6 @@ func _show_result() -> void:
 	_progress_row.visible = false
 	_grabbed_item = {}
 	_grab_candidate = {}
-	for item: Dictionary in _energy_items:
-		(item["orb"] as ColorRect).visible = false
 	_discard_zone.visible = false
 	_use_zone.visible = false
 	_discard_zone_label.visible = false
@@ -1274,7 +1311,7 @@ func _toggle_pause() -> void:
 		_dwell_button = null
 		_dwell_time = 0.0
 	else:
-		_narrate_phase_hint()
+		AudioManager.stop_instruction()
 		_drop_overlay()
 		_pause_button.visible = true
 	_dwell_capture = true
@@ -1299,17 +1336,6 @@ func _phase_label() -> String:
 	return _t("phase_of") % [_current_phase, PHASE_COUNT]
 
 
-func _update_orb_motion(_profile: UTFKctAccessibilityProfile = null) -> void:
-	for item: Dictionary in _energy_items:
-		var orb := item.get("orb") as ColorRect
-		if orb == null or not is_instance_valid(orb):
-			continue
-		var material := orb.material as ShaderMaterial
-		if material != null:
-			material.set_shader_parameter(&"pulse_amount",
-				0.0 if UTFKctAccessibilityManager.is_reduced_motion() else 0.05)
-
-
 func _update_item_rects() -> void:
 	for item: Dictionary in _energy_items:
 		_update_item_rect(item)
@@ -1317,20 +1343,14 @@ func _update_item_rects() -> void:
 
 func _update_item_rect(item: Dictionary) -> void:
 	var visual := item.get("visual") as Node3D
-	var orb := item.get("orb") as ColorRect
-	if visual == null or orb == null or not is_instance_valid(visual) or not is_instance_valid(orb):
+	if visual == null or not is_instance_valid(visual):
 		return
 	var centre := Vector2(
 		(visual.position.x / 16.0 + 0.5) * size.x,
 		(0.5 - visual.position.y / (16.0 * size.y / maxf(size.x, 1.0))) * size.y
 	)
-	var pixels_per_unit := size.x / 16.0
-	item["screen_rect"] = Rect2(centre - Vector2(pixels_per_unit * 0.9, pixels_per_unit),
-		Vector2(pixels_per_unit * 1.8, pixels_per_unit * 2.0))
-	var radius := clampf(size.x * 0.039, 42.0, 66.0)
-	orb.size = Vector2.ONE * radius * ORB_REACH * 2.0
-	orb.position = centre - orb.size * 0.5
-	orb.visible = _playing
+	var half_size := _energy_item_half_screen_size(_current_phase)
+	item["screen_rect"] = Rect2(centre - half_size, half_size * 2.0)
 
 
 func _find_item_at(point: Vector2) -> Dictionary:
@@ -1343,12 +1363,24 @@ func _find_item_at(point: Vector2) -> Dictionary:
 
 func _place_carried_item(was_correct: bool, to_use_area: bool) -> void:
 	var placed := _grabbed_item
+	if not was_correct and not bool(placed.get("retry_used", false)):
+		placed["retry_used"] = true
+		var origin: Vector2 = placed.get("origin", placed.get("normalized", Vector2(0.5, 0.5)))
+		placed["normalized"] = origin
+		var retry_visual := placed.get("visual") as Node3D
+		if retry_visual != null and is_instance_valid(retry_visual):
+			retry_visual.position = _screen_to_world(origin * size)
+			_update_item_rect(placed)
+		_grabbed_item = {}
+		_grab_candidate = {}
+		_grab_hold = 0.0
+		var destination := _destination_word(bool(placed["good"]))
+		_show_feedback(_t("retry_instruction") % destination, Color("ffd447"))
+		_speak_game_text(_t("retry_instruction") % destination)
+		return
 	var visual := placed.get("visual") as Node3D
-	var orb := placed.get("orb") as ColorRect
 	if visual != null and is_instance_valid(visual):
 		_show_classification_pair(visual, to_use_area, was_correct)
-	if orb != null and is_instance_valid(orb):
-		orb.queue_free()
 	_energy_items.erase(placed)
 	_grabbed_item = {}
 	_grab_candidate = {}
@@ -1356,13 +1388,56 @@ func _place_carried_item(was_correct: bool, to_use_area: bool) -> void:
 	if was_correct:
 		_correct_count += 1
 		AudioManager.play_sfx(&"confirm")
+		_show_feedback(_t("correct_feedback"), Color("36b86a"))
+		_speak_game_text(_t("correct_feedback"))
 	else:
 		_error_count += 1
 		AudioManager.play_sfx(&"mistake")
+		_show_feedback(_t("error_feedback"), Color("ff7043"))
+		_speak_game_text(_t("error_feedback"))
 	_progress_bar.value = _correct_count + _error_count
-	_refresh_hint()
 	if _energy_items.is_empty():
 		_show_result()
+
+
+func _on_item_grabbed(item: Dictionary) -> void:
+	var name_key := "good_item_phase_%d" % _current_phase if bool(item["good"]) else "bad_item_phase_%d" % _current_phase
+	var item_name := _t(name_key)
+	var destination := _destination_word(bool(item["good"]))
+	var instruction := _t("captured_instruction") % [item_name, destination]
+	_show_feedback(instruction, Color("253746"))
+	_speak_game_text(instruction)
+
+
+func _destination_word(good: bool) -> String:
+	return _t("direction_up") if good else _t("direction_down")
+
+
+func _speak_game_text(line: String) -> void:
+	AudioManager.speak_text(line, LocalizationManager.get_locale())
+
+
+func _show_feedback(line: String, color: Color) -> void:
+	_hint_backing.visible = false
+	_hint_label.clear()
+	_hint_label.add_theme_color_override("default_color", color)
+	_hint_label.add_theme_font_size_override("normal_font_size", 28 if size.y >= 820.0 else 20)
+	_hint_label.text = "[center]%s[/center]" % line
+	_hint_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_hint_label.anchor_left = 0.15
+	_hint_label.anchor_right = 0.85
+	_hint_label.offset_left = 20.0
+	_hint_label.offset_right = -20.0
+	_hint_label.offset_top = _destination_band_height() + 4.0
+	_hint_label.offset_bottom = _destination_band_height() + (76.0 if size.y >= 820.0 else 58.0)
+	_hint_label.modulate.a = 1.0
+	_hint_label.visible = true
+	if _feedback_tween != null and _feedback_tween.is_running():
+		_feedback_tween.kill()
+	_feedback_tween = create_tween()
+	_feedback_tween.tween_interval(2.2)
+	_feedback_tween.tween_property(_hint_label, "modulate:a", 0.0, 0.35)
+	_feedback_tween.tween_callback(func() -> void: _hint_label.visible = false)
 
 
 func _screen_to_world(point: Vector2) -> Vector3:
@@ -1372,34 +1447,7 @@ func _screen_to_world(point: Vector2) -> Vector3:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), Color("101827"))
-	_draw_background()
-
-
-func _draw_background() -> void:
-	var phase_scene_active := _playing or _result_overlay != null or (
-		_overlay != null and _overlay.name == "PhaseIntro")
-	if _current_phase == PHASE_ONE and phase_scene_active:
-		draw_texture_rect(PHASE_ONE_BACKGROUND, Rect2(Vector2.ZERO, size), true)
-		return
-	if _current_phase == 2 and phase_scene_active:
-		draw_texture_rect(PHASE_TWO_BACKGROUND, Rect2(Vector2.ZERO, size), true)
-		return
-	if _current_phase == 3 and phase_scene_active:
-		draw_texture_rect(PHASE_THREE_BACKGROUND, Rect2(Vector2.ZERO, size), true)
-		return
-	var style := clampi(SaveManager.get_settings().background_style, 0, GameSettings.BACKGROUNDS.size() - 1)
-	var background: Dictionary = GameSettings.BACKGROUNDS[style]
-	var tile: Texture2D = background["texture"]
-	var side := maxf(64.0, BACKGROUND_TILE_PX * maxf(size.y, 1.0) / 1080.0)
-	var source := Rect2(Vector2.ONE, tile.get_size() - Vector2.ONE * 2.0)
-	var y := 0.0
-	while y < size.y:
-		var x := 0.0
-		while x < size.x:
-			draw_texture_rect_region(tile, Rect2(x, y, side, side), source, background["tint"])
-			x += side
-		y += side
+	draw_rect(Rect2(Vector2.ZERO, size), GAME_BACKGROUND_COLOR)
 
 
 func _rebuild_overlay(narrate_intro: bool = false) -> void:
@@ -1420,47 +1468,57 @@ func _rebuild_overlay(narrate_intro: bool = false) -> void:
 
 func _on_resized() -> void:
 	_rebuild_overlay()
+	_layout_destination_ui()
 	_layout_phase_one_destinations()
 	for item: Dictionary in _energy_items:
 		var normalized: Vector2 = item.get("normalized", Vector2(0.5, 0.5))
-		(item["visual"] as Node3D).position = _screen_to_world(normalized * size)
+		var safe_rect := _energy_item_spawn_rect()
+		var point := normalized * size
+		point.x = clampf(point.x, safe_rect.position.x, safe_rect.end.x)
+		point.y = clampf(point.y, safe_rect.position.y, safe_rect.end.y)
+		item["normalized"] = Vector2(point.x / maxf(size.x, 1.0), point.y / maxf(size.y, 1.0))
+		var origin: Vector2 = item.get("origin", item["normalized"])
+		var origin_point := origin * size
+		origin_point.x = clampf(origin_point.x, safe_rect.position.x, safe_rect.end.x)
+		origin_point.y = clampf(origin_point.y, safe_rect.position.y, safe_rect.end.y)
+		item["origin"] = Vector2(origin_point.x / maxf(size.x, 1.0), origin_point.y / maxf(size.y, 1.0))
+		if item == _grabbed_item:
+			continue
+		(item["visual"] as Node3D).position = _screen_to_world(item["normalized"] * size)
 		_update_item_rect(item)
-	if _hint_label != null:
-		_hint_label.add_theme_font_size_override("normal_font_size", 24 if size.y < 600.0 else 28)
 	if _pause_button != null:
-		var compact := size.x < 900.0 or size.y < 600.0
-		var pause_size := Vector2(84.0, 64.0) if compact else Vector2(120.0, 88.0)
-		var right_gap := 16.0 if compact else 20.0
-		var top_gap := 10.0
-		var desired_x := size.x * 0.77 - pause_size.x * 0.5
-		var safe_right_x := size.x * 0.85 - pause_size.x - right_gap
-		_pause_button.position = Vector2(maxf(size.x * 0.15, minf(desired_x, safe_right_x)), top_gap)
+		var compact := size.x < 900.0
+		var margin := 14.0 if compact else 28.0
+		var pause_size := Vector2(112.0, 104.0) if compact else Vector2(210.0, PAUSE_SIZE)
+		var pause_x := maxf(0.0, size.x - pause_size.x - margin)
+		_pause_button.position = Vector2(pause_x, margin)
 		_pause_button.size = pause_size
 		_pause_button.custom_minimum_size = pause_size
-		_pause_button.add_theme_constant_override("icon_max_width", 20 if compact else 28)
-		_pause_button.add_theme_font_size_override("font_size", 12 if compact else 14)
+		_pause_button.text = "" if compact else _t("pause").to_upper()
+		_pause_button.add_theme_constant_override("icon_max_width", 48 if compact else 72)
+		_pause_button.add_theme_font_size_override("font_size", 28)
+		var progress_height := clampf(size.y * 0.28, 120.0, 240.0)
+		var progress_group_height := 42.0 + 8.0 + progress_height
+		_progress_row.offset_left = -76.0
+		_progress_row.offset_right = -20.0
+		_progress_row.offset_top = -progress_group_height * 0.5
+		_progress_row.offset_bottom = progress_group_height * 0.5
+		_progress_bar.custom_minimum_size = Vector2(34.0, progress_height)
 
 	if _discard_zone_label != null:
-		var zone_title_size := 16 if size.x < 900.0 or size.y < 600.0 else 22
+		var zone_title_size := 24 if size.x < 900.0 else 40
 		_discard_zone_label.add_theme_font_size_override("font_size", zone_title_size)
 		_use_zone_label.add_theme_font_size_override("font_size", zone_title_size)
 
 
 func _on_locale_changed(_code: String) -> void:
-	_discard_zone_label.text = _t("bad_energy").to_upper()
-	_use_zone_label.text = _t("good_energy").to_upper()
-	_pause_button.text = _t("pause").to_upper()
+	_discard_zone_label.text = _format_zone_label_text(_t("bad_energy").to_upper())
+	_use_zone_label.text = _format_zone_label_text(_t("good_energy").to_upper())
+	_pause_button.text = "" if size.x < 900.0 else _t("pause").to_upper()
+	_pause_button.tooltip_text = _t("pause")
 	if _playing:
-		_refresh_hint()
-		if not _paused:
-			AudioManager.stop_instruction()
-			_narrate_phase_hint()
+		AudioManager.stop_instruction()
 	_rebuild_overlay(true)
-
-
-func _refresh_hint() -> void:
-	var raw_hint := _t("phase_%d_hint" % _current_phase)
-	_hint_label.text = _highlight_phase_text(raw_hint, _current_phase)
 
 
 func _narrate_phase_description(phase_number: int) -> void:
@@ -1471,16 +1529,6 @@ func _narrate_phase_description(phase_number: int) -> void:
 			AudioManager.play_instruction(&"salvar_descartar_phase_2_description")
 		3:
 			AudioManager.play_instruction(&"salvar_descartar_phase_3_description")
-
-
-func _narrate_phase_hint() -> void:
-	match _current_phase:
-		1:
-			AudioManager.play_instruction(&"salvar_descartar_phase_1_hint")
-		2:
-			AudioManager.play_instruction(&"salvar_descartar_phase_2_hint")
-		3:
-			AudioManager.play_instruction(&"salvar_descartar_phase_3_hint")
 
 
 func _highlight_phase_text(raw_text: String, phase_number: int) -> String:

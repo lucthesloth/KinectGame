@@ -363,7 +363,19 @@
       "phase_3_hint": "Pick up the water and take it to the hydroelectric plants to generate clean energy. Discard the nuclear waste.",
       "phase_1_emphasis": "Wind turbines|Wind|Clean energy",
       "phase_2_emphasis": "Solar panels|Sun|Clean energy",
-      "phase_3_emphasis": "Hydroelectric plants|Water|Clean energy"
+      "phase_3_emphasis": "Hydroelectric plants|Water|Clean energy",
+      "good_item_phase_1": "wind",
+      "bad_item_phase_1": "coal",
+      "good_item_phase_2": "the Sun",
+      "bad_item_phase_2": "oil",
+      "good_item_phase_3": "water",
+      "bad_item_phase_3": "nuclear waste",
+      "captured_instruction": "You picked up %s. Take it to the %s.",
+      "retry_instruction": "Try again. Take it to the %s.",
+      "direction_up": "top",
+      "direction_down": "bottom",
+      "correct_feedback": "Well done!",
+      "error_feedback": "Incorrect. One error."
     }
   }
 }

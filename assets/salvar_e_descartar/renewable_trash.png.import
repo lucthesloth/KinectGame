@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bur1ijfxke0b8"
-path="res://.godot/imported/renewable_trash.png-022a4683fc13fca1d91b00d0939f8550.ctex"
+path="res://.godot/imported/renewable_trash.png-496d1cbdf484f0dd5b73c489b0ee9042.ctex"
 metadata={
 "vram_texture": false
 }
@@ -11,7 +11,7 @@ metadata={
 [deps]
 
 source_file="res://assets/salvar_e_descartar/renewable_trash.png"
-dest_files=["res://.godot/imported/renewable_trash.png-022a4683fc13fca1d91b00d0939f8550.ctex"]
+dest_files=["res://.godot/imported/renewable_trash.png-496d1cbdf484f0dd5b73c489b0ee9042.ctex"]
 
 [params]
 

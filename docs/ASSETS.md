@@ -191,7 +191,7 @@ written label in the game, so the colour is never the only cue.
 
 | Files under `assets/ui/backgrounds/` | Source | Notes |
 | --- | --- | --- |
-| `leaves_dark.webp`, `leaves_mid.webp`, `leaves_light.webp` | Supplied by the project team | Seamless 1254 px tiles of leaves and turbines in dark, mid and light green. Drawn behind Energy Slice, Sort it and the start screen of Salvar e Descartar at about 620 px per tile at 1080p; the player picks one in Settings, Options by game. The mid and light tiles are drawn darkened (tint 0.62 and 0.80) so white text and glows keep their contrast |
+| `leaves_dark.webp`, `leaves_mid.webp`, `leaves_light.webp` | Supplied by the project team | Seamless 1254 px tiles of leaves and turbines in dark, mid and light green. Drawn behind Energy Slice and Sort it at about 620 px per tile at 1080p; the player picks one in Settings, Options by game. The mid and light tiles are drawn darkened (tint 0.62 and 0.80) so white text and glows keep their contrast |
 
 ### Keep pack folders intact
 
@@ -308,12 +308,12 @@ states progress without colour.
 ## EcoBot and Salvar e Descartar art
 
 `assets/ecobot/` holds EcoBot's backgrounds, bins, character and items.
-`assets/salvar_e_descartar/` holds Salvar e Descartar's phase backgrounds, energy
-sources and structures. `assets/ui/theme/icons/gi_cross.png` also came with Salvar
-e Descartar and is covered under [Game theme](#game-theme).
-
 The owner's two groupmates supplied this art. The zips carry no source or license
 information. The owner must confirm its origin and license before distribution.
+
+`assets/salvar_e_descartar/` holds Salvar e Descartar's energy sources and destination
+structures. These game objects are licensed CC0. `assets/ui/theme/icons/gi_cross.png`
+also came with Salvar e Descartar and is covered under [Game theme](#game-theme).
 
 ## Audio
 
